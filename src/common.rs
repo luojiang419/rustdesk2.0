@@ -1077,6 +1077,9 @@ pub fn is_modifier(evt: &KeyEvent) -> bool {
 }
 
 pub fn check_software_update() {
+    if cfg!(target_os = "windows") {
+        return; // Windows uses the independent RUSTDESK2.0 ModelScope channel.
+    }
     if is_custom_client() {
         return;
     }

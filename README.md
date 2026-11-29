@@ -1,10 +1,12 @@
 # RUSTDESK2.0
 
-本开发项目正式名称为 **RUSTDESK2.0**，基于 RustDesk 上游开发，用于区分原版客户端。当前合并的上游版本为 1.5.3，保留多服务器、首选中继及配置导入导出功能。
+本开发项目正式名称为 **RUSTDESK2.0**，基于 RustDesk 上游开发，用于区分原版客户端。当前软件版本为 1.5.5，上游基线为 1.5.3，保留多服务器、首选中继及配置导入导出功能。
 
 Windows 程序名为 `RUSTDESK2.0.exe`，安装包使用独立的产品标识和配置目录。构建方式见 [Windows 安装包构建](res/installer/windows/README.md)。Rust crate/module 的技术名称保留上游命名，以便持续合并更新。
 
 服务器的添加、导入和导出方式见 [RUSTDESK2.0 配置管理](docs/RUSTDESK2.0配置管理.md)。主窗口左上角常驻显示 `RUSTDESK2.0`。
+
+Windows 独立更新源为 [魔塔稳定版](https://modelscope.cn/models/jiangjiang419/rustdesk2-updates)，在“设置 → 软件更新”中检查、下载并确认安装更新。
 
 以下为上游项目介绍与来源信息。
 

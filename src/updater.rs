@@ -1,5 +1,7 @@
 mod artifact;
 mod download;
+#[cfg(target_os = "windows")]
+pub(crate) mod modelscope;
 
 use crate::common::do_check_software_update;
 use artifact::verified_update_artifact_from_release_page_url;
@@ -187,6 +189,9 @@ fn start_auto_update_check_(rx_msg: Receiver<UpdateMsg>) {
 }
 
 fn check_update(manually: bool) -> ResultType<()> {
+    if cfg!(target_os = "windows") {
+        return Ok(()); // ModelScope updates are prepared and confirmed in the GUI.
+    }
     // On macOS, auto-update is handled by check_update_as_root() in the service process.
     // The shared check_update() path is only used for manual update checks from the GUI.
     #[cfg(target_os = "macos")]

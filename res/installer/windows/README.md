@@ -25,3 +25,18 @@ python -m unittest discover -s res/msi -p test_preprocess.py
 ```
 
 完整版本适配、构建和安装包载荷核验结果记录在 `开发任务/19-原项目最新源码合并适配.md`。
+
+
+## 魔塔更新发布
+
+构建同时生成 `dist/latest.json`，包含安装版 MSI、便携 ZIP 的固定版本 URL、大小、SHA-256 和 `release-notes.md` 中的说明。
+
+```powershell
+python scripts/modelscope_update.py publish --dist dist
+```
+
+发布前需安装 ModelScope Python SDK 并完成 CLI 登录。首次建仓可加 `--create-repo`。使用本机已登录的魔塔账号 `jiangjiang419`，凭证不写入源码或安装包。发布入口会核对本地包，上传固定版本资产并完整匿名回下载校验，最后更新 `updates/latest.json`；同版本资产内容不同则不覆盖，须发布新版本。
+
+独立仓库：`jiangjiang419/rustdesk2-updates`。客户端在“设置 → 软件更新”中提供版本检查、说明、下载进度和安装确认；启动及每六小时按“启动时检查更新”开关查询。安装版通过 MSI 更新，便携版替换当前目录，完成后自动启动。Windows 不再读取原版 RustDesk 的更新通道。
+
+更新实现参考 minimax 工作台的 `updater.rs`、`updater_session.rs` 和 `publish_modelscope_update.ps1`，保留完整安装包大小/SHA-256 校验、固定已选版本及先验包后发布 latest 的顺序。

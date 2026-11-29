@@ -71,6 +71,8 @@ try {
     Get-FileHash -LiteralPath $msiPath, $zipPath -Algorithm SHA256 | ForEach-Object {
         "$($_.Hash) *$(Split-Path -Leaf $_.Path)"
     } | Set-Content -LiteralPath (Join-Path $outputDir "$packageName-sha256.txt") -Encoding ascii
+    & python ./scripts/modelscope_update.py manifest --dist $outputDir --version $version
+    if ($LASTEXITCODE -ne 0) { throw '更新清单生成失败。' }
     Write-Output "安装包：$msiPath"
     Write-Output "便携包：$zipPath"
     Write-Output "构建目录：$stageRoot"

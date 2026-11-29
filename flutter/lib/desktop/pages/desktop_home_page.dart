@@ -12,6 +12,7 @@ import 'package:flutter_hbb/desktop/pages/connection_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
 import 'package:flutter_hbb/desktop/widgets/update_progress.dart';
+import 'package:flutter_hbb/desktop/widgets/modelscope_update.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -437,6 +438,12 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         await rustDeskWinManager.closeAllSubWindows();
         await start_service(true);
       });
+    }
+    if (isWindows && updateUrl.isNotEmpty && !isCardClosed) {
+      return buildInstallCard('Status',
+          '发现 RUSTDESK2.0 新版本 ${rustdeskUpdater.info['latestVersion'] ?? ''}',
+          'Update', () => DesktopSettingPage.switch2page(SettingsTabKey.update),
+          closeButton: true);
     }
     if (!bind.isCustomClient() &&
         updateUrl.isNotEmpty &&
