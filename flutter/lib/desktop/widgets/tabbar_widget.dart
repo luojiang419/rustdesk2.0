@@ -651,12 +651,11 @@ class _DesktopTabState extends State<DesktopTab>
                           offstage: !showLogo,
                           child: loadIcon(16),
                         ),
-                        Offstage(
-                            offstage: !showTitle,
-                            child: const Text(
-                              "RustDesk",
-                              style: TextStyle(fontSize: 13),
-                            ).marginOnly(left: 2))
+                        if (showTitle)
+                          Text(
+                            appName,
+                            style: const TextStyle(fontSize: 13),
+                          ).marginOnly(left: 6),
                       ]).marginOnly(
                         left: 5,
                         right: 10,

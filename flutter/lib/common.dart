@@ -3013,8 +3013,6 @@ class ServerConfig {
         key = options['key'] ?? "";
 }
 
-const String kServerProfilesDocPath = r'G:\data\app\rustdesk\docs\远程服务器.md';
-
 class ServerProfileConfig {
   late String id;
   late String name;
@@ -3148,16 +3146,8 @@ List<ServerProfileConfig> normalizeServerProfilePreferences(
   ];
 }
 
-Future<List<ServerProfileConfig>> loadServerProfiles(
-    {bool importDocIfEmpty = true}) async {
-  var json = await bind.mainGetServerProfiles();
-  var profiles = serverProfilesFromJson(json);
-  if (!isWeb && importDocIfEmpty && profiles.isEmpty) {
-    json = await bind.mainImportServerProfilesFromDoc(
-        path: kServerProfilesDocPath);
-    profiles = serverProfilesFromJson(json);
-  }
-  return profiles;
+Future<List<ServerProfileConfig>> loadServerProfiles() async {
+  return serverProfilesFromJson(await bind.mainGetServerProfiles());
 }
 
 Future<List<ServerProfileConfig>> saveServerProfiles(

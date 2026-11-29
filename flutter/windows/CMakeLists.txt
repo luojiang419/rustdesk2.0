@@ -1,11 +1,10 @@
 # Project-level configuration.
 cmake_minimum_required(VERSION 3.14)
-project(rustdesk LANGUAGES CXX)
+project(RUSTDESK2_0 LANGUAGES CXX)
 
-# Keep a simple logical target name for CMake and set the on-disk executable
-# name separately so the test build can include a dot.
-set(BINARY_NAME "rustdesk2_0")
-set(BINARY_OUTPUT_NAME "rustdesk2.0")
+# Keep the CMake target name separate from the branded executable name.
+set(BINARY_NAME "RUSTDESK2_0")
+set(BINARY_OUTPUT_NAME "RUSTDESK2.0")
 
 # Explicitly opt into modern CMake behaviors to avoid warnings with recent
 # versions of CMake.

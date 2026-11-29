@@ -260,9 +260,9 @@ webrtc-sctp = { git = "https://github.com/rustdesk-org/webrtc", rev = "49c89bd8d
 
 [package.metadata.winres]
 LegalCopyright = "Copyright © 2025 Purslane Ltd. All rights reserved."
-ProductName = "rustdesk2.0"
-FileDescription = "rustdesk2.0 Remote Desktop"
-OriginalFilename = "rustdesk2.0.exe"
+ProductName = "RUSTDESK2.0"
+FileDescription = "RUSTDESK2.0 Remote Desktop"
+OriginalFilename = "RUSTDESK2.0.exe"
 
 [target.'cfg(target_os="windows")'.build-dependencies]
 winres = "0.1"
@@ -279,8 +279,8 @@ docopt = "1.1"
 tokio = { version = "1.44", features = ["test-util"] }
 
 [package.metadata.bundle]
-name = "rustdesk2.0"
-identifier = "com.carriez.rustdesk2_0"
+name = "RUSTDESK2.0"
+identifier = "com.rustdesk2.client"
 icon = ["res/32x32.png", "res/128x128.png", "res/128x128@2x.png"]
 osx_minimum_system_version = "10.14"
 # View Camera needs NSCameraUsageDescription or macOS kills the process at the

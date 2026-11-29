@@ -1,6 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_hbb/common/server_profile_file.dart';
+import 'package:flutter_hbb/common/server_profile_import.dart';
 import 'package:flutter_hbb/common/widgets/api_server_warning.dart';
 import 'package:flutter_hbb/common/widgets/toolbar.dart';
 import 'package:get/get.dart';
@@ -65,17 +70,14 @@ void showServerSettings(
   var started = false;
 
   Future<void> refresh(
-    StateSetter dialogSetState, {
-    bool importDocIfEmpty = false,
-  }) async {
+    StateSetter dialogSetState,
+  ) async {
     dialogSetState(() {
       isLoading = true;
       loadError = '';
     });
     try {
-      final loaded = await loadServerProfiles(
-        importDocIfEmpty: importDocIfEmpty,
-      );
+      final loaded = await loadServerProfiles();
       final tested = await testServerProfiles(loaded);
       dialogSetState(() {
         profiles = loaded;
@@ -124,7 +126,7 @@ void showServerSettings(
   dialogManager.show((dialogSetState, close, context) {
     if (!started) {
       started = true;
-      Future.microtask(() => refresh(dialogSetState, importDocIfEmpty: true));
+      Future.microtask(() => refresh(dialogSetState));
     }
 
     Future<void> retest() async {
@@ -194,7 +196,7 @@ void showServerSettings(
         child: Stack(
           children: [
             Padding(
-              padding: const EdgeInsets.only(bottom: 64),
+              padding: EdgeInsets.only(bottom: loadError.isEmpty ? 0 : 48),
               child: profiles.isEmpty
                   ? Center(child: Text(translate('No data')))
                   : ListView.separated(
@@ -216,7 +218,7 @@ void showServerSettings(
             if (loadError.isNotEmpty)
               Positioned(
                 left: 0,
-                right: 72,
+                right: 0,
                 bottom: 10,
                 child: Text(
                   loadError,
@@ -225,15 +227,6 @@ void showServerSettings(
                   style: TextStyle(color: Colors.red),
                 ),
               ),
-            Positioned(
-              right: 0,
-              bottom: 0,
-              child: FloatingActionButton(
-                mini: true,
-                onPressed: () => openEditor(),
-                child: const Icon(Icons.add),
-              ),
-            ),
           ],
         ),
       );
@@ -260,9 +253,172 @@ void showServerSettings(
       ),
       content: content,
       contentBoxConstraints: const BoxConstraints(maxWidth: 680),
-      actions: [dialogButton('Close', onPressed: close)],
+      actions: [
+        dialogButton('Add', onPressed: isLoading ? null : () => openEditor()),
+        dialogButton('Import server config',
+            isOutline: true,
+            onPressed: isLoading
+                ? null
+                : () => _showServerProfilesImport(
+                      dialogManager,
+                      (imported) => saveAndRefresh(dialogSetState,
+                          mergeServerProfileImport(profiles, imported)),
+                    )),
+        dialogButton('Export',
+            isOutline: true,
+            onPressed: isLoading
+                ? null
+                : () => _showServerProfilesExport(dialogManager, profiles)),
+        dialogButton('Close', onPressed: close),
+      ],
     );
   });
+}
+
+Future<void> _showServerProfilesExport(OverlayDialogManager dialogManager,
+    List<ServerProfileConfig> profiles) async {
+  final contents = exportServerProfiles(profiles);
+  final controller = TextEditingController(text: contents);
+  var status = '';
+  try {
+    await dialogManager.show((setState, close, context) {
+      return CustomAlertDialog(
+        title: Text('${translate('Export')} — ${translate('ID/Relay Server')}'),
+        content: SizedBox(
+          width: 620,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+                controller: controller,
+                readOnly: true,
+                minLines: 4,
+                maxLines: 8),
+            if (status.isNotEmpty) Text(status),
+          ]),
+        ),
+        actions: [
+          dialogButton('Copy to clipboard', onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: contents));
+            setState(() => status = translate('Copied'));
+          }),
+          if (isDesktop || isWeb)
+            dialogButton('Save', onPressed: () async {
+              try {
+                final filename = '$appName-server-config.json';
+                final path = isWeb
+                    ? filename
+                    : await FilePicker.platform.saveFile(
+                        fileName: filename,
+                        type: FileType.custom,
+                        allowedExtensions: ['json'],
+                      );
+                if (path == null) return;
+                await saveServerProfileFile(path, contents);
+                setState(() => status = translate('Successful'));
+              } catch (_) {
+                setState(() => status = translate('Failed'));
+              }
+            }),
+          dialogButton('Close', onPressed: close, isOutline: true),
+        ],
+      );
+    });
+  } finally {
+    controller.dispose();
+  }
+}
+
+Future<void> _showServerProfilesImport(
+  OverlayDialogManager dialogManager,
+  Future<void> Function(List<ServerProfileConfig>) onImported,
+) async {
+  final controller = TextEditingController();
+  var error = '';
+  var importing = false;
+  try {
+    await dialogManager.show((setState, close, context) {
+      Future<void> pickFile() async {
+        try {
+          final selected = await FilePicker.platform.pickFiles(
+            type: FileType.custom,
+            allowedExtensions: ['json', 'txt', 'md'],
+            withData: true,
+          );
+          if (selected == null) return;
+          controller.text = utf8.decode(selected.files.single.bytes!);
+          setState(() => error = '');
+        } catch (_) {
+          setState(() => error = translate('Invalid server configuration'));
+        }
+      }
+
+      return CustomAlertDialog(
+        title: Text(translate('Import server config')),
+        content: SizedBox(
+          width: 620,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: controller,
+                minLines: 4,
+                maxLines: 8,
+                autofocus: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  hintText: 'JSON / RustDesk 分享码 / 服务器地址 + key',
+                  errorText: error.isEmpty ? null : error,
+                ),
+              ),
+              Row(children: [
+                TextButton.icon(
+                  onPressed: importing ? null : pickFile,
+                  icon: const Icon(Icons.folder_open),
+                  label: Text(translate('Open')),
+                ),
+                TextButton.icon(
+                  onPressed: importing
+                      ? null
+                      : () async {
+                          final data =
+                              await Clipboard.getData(Clipboard.kTextPlain);
+                          controller.text = data?.text ?? '';
+                        },
+                  icon: const Icon(Icons.content_paste),
+                  label: Text(translate('Paste')),
+                ),
+              ]),
+            ],
+          ),
+        ),
+        actions: [
+          dialogButton('Cancel',
+              isOutline: true, onPressed: importing ? null : close),
+          dialogButton('Import server config',
+              onPressed: importing
+                  ? null
+                  : () async {
+                      setState(() {
+                        importing = true;
+                        error = '';
+                      });
+                      try {
+                        await onImported(
+                            parseServerProfileImport(controller.text));
+                        close();
+                      } catch (_) {
+                        setState(() {
+                          importing = false;
+                          error = translate('Invalid server configuration');
+                        });
+                      }
+                    }),
+        ],
+      );
+    });
+  } finally {
+    controller.dispose();
+  }
 }
 
 void showServerSettingsWithValue(
@@ -270,7 +426,7 @@ void showServerSettingsWithValue(
   OverlayDialogManager dialogManager,
   void Function(VoidCallback)? upSetState,
 ) async {
-  final profiles = await loadServerProfiles(importDocIfEmpty: false);
+  final profiles = await loadServerProfiles();
   await _showServerProfileEditor(
     dialogManager: dialogManager,
     profiles: profiles,

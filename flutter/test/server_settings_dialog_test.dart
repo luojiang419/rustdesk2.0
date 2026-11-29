@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/mobile/widgets/dialog.dart';
@@ -6,12 +10,25 @@ import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 
 class _ServerBinding extends Fake implements RustdeskImpl {
+  String profiles = '[]';
   @override
-  String translate({required String name, required String locale, dynamic hint}) =>
+  String translate(
+          {required String name, required String locale, dynamic hint}) =>
       name;
 
   @override
-  Future<String> mainGetServerProfiles({dynamic hint}) async => '[]';
+  Future<String> mainGetServerProfiles({dynamic hint}) async => profiles;
+
+  @override
+  Future<String> mainSaveServerProfiles(
+      {required String json, dynamic hint}) async {
+    profiles = json;
+    return json;
+  }
+
+  @override
+  String mainGetCommonSync({required String key, dynamic hint}) =>
+      '{"url":"https://api.example.test"}';
 
   @override
   Future<String> mainImportServerProfilesFromDoc(
@@ -22,6 +39,28 @@ class _ServerBinding extends Fake implements RustdeskImpl {
   Future<String> mainTestServerProfiles(
           {required String json, dynamic hint}) async =>
       '[]';
+}
+
+class _ConfigPicker extends FilePicker {
+  final String text;
+  _ConfigPicker(this.text);
+
+  @override
+  Future<FilePickerResult?> pickFiles(
+      {String? dialogTitle,
+      String? initialDirectory,
+      FileType type = FileType.any,
+      List<String>? allowedExtensions,
+      Function(FilePickerStatus)? onFileLoading,
+      bool allowCompression = true,
+      bool allowMultiple = false,
+      bool withData = false,
+      bool withReadStream = false,
+      bool lockParentWindow = false}) async {
+    final bytes = Uint8List.fromList(utf8.encode(text));
+    return FilePickerResult(
+        [PlatformFile(name: 'servers.json', size: bytes.length, bytes: bytes)]);
+  }
 }
 
 void main() {
@@ -44,10 +83,99 @@ void main() {
     showServerSettings(manager, (callback) => callback());
     await tester.pumpAndSettle();
 
-    expect(find.byType(FloatingActionButton).hitTestable(), findsOneWidget);
+    expect(find.text('Add').hitTestable(), findsOneWidget);
+    expect(find.text('Import server config').hitTestable(), findsOneWidget);
+    expect(find.text('Export').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    expect(find.text('Name'), findsOneWidget);
+    expect(find.text('Key'), findsOneWidget);
     manager.dismissAll();
     await tester.pumpAndSettle();
   });
+
+  testWidgets('exports all profiles to the clipboard without modifying them',
+      (tester) async {
+    final binding = _ServerBinding()
+      ..profiles =
+          '[{"id":"keep","name":"备用","idServer":"keep.example.test","enabled":false,"key":"keep-key"}]';
+    final original = binding.profiles;
+    platformFFI.setBindingForTesting(binding);
+    String? copied;
+    tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
+    final overlay = OverlayKeyState();
+    final manager = OverlayDialogManager()..setOverlayState(overlay);
+    addTearDown(manager.dismissAll);
+    await tester.pumpWidget(MaterialApp(
+        home: Overlay(
+            key: overlay.key,
+            initialEntries: [OverlayEntry(builder: (_) => const Scaffold())])));
+    showServerSettings(manager, (callback) => callback());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Export'));
+    await tester.pumpAndSettle();
+    expect(find.text('Save').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Copy to clipboard'));
+    await tester.pumpAndSettle();
+    expect(find.text('Copied'), findsOneWidget);
+    expect(jsonDecode(copied!),
+        jsonDecode(serverProfilesToJson(serverProfilesFromJson(original))));
+    expect(binding.profiles, original);
+    manager.dismissAll();
+    await tester.pumpAndSettle();
+  });
+
+  for (final source in ['clipboard', 'file']) {
+    testWidgets('imports $source configuration through visible controls',
+        (tester) async {
+      final binding = _ServerBinding()
+        ..profiles =
+            '[{"id":"keep","idServer":"keep.example.test","enabled":false,"key":"keep-key"}]';
+      platformFFI.setBindingForTesting(binding);
+      const config = '[{"idServer":"new.example.test","key":"new-key"}]';
+      final oldPicker = FilePicker.platform;
+      FilePicker.platform = _ConfigPicker(config);
+      addTearDown(() => FilePicker.platform = oldPicker);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async =>
+              call.method == 'Clipboard.getData' ? {'text': config} : null);
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null));
+      final overlay = OverlayKeyState();
+      final manager = OverlayDialogManager()..setOverlayState(overlay);
+      addTearDown(manager.dismissAll);
+      await tester.pumpWidget(MaterialApp(
+          home: Overlay(key: overlay.key, initialEntries: [
+        OverlayEntry(builder: (_) => const Scaffold())
+      ])));
+      showServerSettings(manager, (callback) => callback());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Import server config'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(source == 'file' ? 'Open' : 'Paste'));
+      await tester.pump();
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          config);
+      await tester.tap(find.text('Import server config').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      final profiles = serverProfilesFromJson(binding.profiles);
+      expect(profiles.map((profile) => profile.idServer),
+          ['keep.example.test', 'new.example.test']);
+      expect(profiles.first.key, 'keep-key');
+      expect(profiles.last.key, 'new-key');
+      manager.dismissAll();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+  }
 
   test('server profile json roundtrip keeps independent server key', () {
     final profile = ServerProfileConfig(

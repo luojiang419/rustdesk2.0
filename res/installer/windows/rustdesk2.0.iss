@@ -1,9 +1,9 @@
-#define MyAppName "RustDesk2.0"
+#define MyAppName "RUSTDESK2.0"
 #define MyAppVersion "2.0.0"
 #define MyAppPublisher "luojiang419"
-#define MyAppExeName "rustdesk2.0.exe"
+#define MyAppExeName "RUSTDESK2.0.exe"
 #define MyAppId "{{7DB3360A-DC3B-44AA-9A46-9E41F6942B50}"
-#define MyRuntimeAppName "rustdesk2.0"
+#define MyRuntimeAppName "RUSTDESK2.0"
 #define MyBuildDate GetDateTimeString("yyyy-mm-dd hh:nn", "", "")
 
 [Setup]
@@ -11,11 +11,11 @@ AppId={#MyAppId}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={autopf}\RustDesk2.0
+DefaultDirName={autopf}\RUSTDESK2.0
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\..\..\dist
-OutputBaseFilename=rustdesk2.0-windows-x64-setup
+OutputBaseFilename=RUSTDESK2.0-windows-x64-setup
 SetupIconFile=..\..\..\flutter\windows\runner\resources\app_icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2

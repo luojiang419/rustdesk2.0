@@ -24,7 +24,7 @@ try {
         } finally { Pop-Location }
     }
 
-    $version = (Get-Item (Join-Path $releaseDir 'vntcrustdesk.exe')).VersionInfo.FileVersion.Split('+')[0]
+    $version = (Get-Item (Join-Path $releaseDir 'RUSTDESK2.0.exe')).VersionInfo.FileVersion.Split('+')[0]
     New-Item -ItemType Directory -Path $payloadDir, $msiDir, $outputDir -Force | Out-Null
     Copy-Item -Path (Join-Path $releaseDir '*') -Destination $payloadDir -Recurse
     $msiSource = Join-Path $projectRoot 'res/msi'
@@ -57,13 +57,13 @@ try {
 
     Push-Location $msiDir
     try {
-        & python ./preprocess.py --dist-dir $payloadDir --app-name vntcrustdesk --version $version --manufacturer 'VNT App' --custom
+        & python ./preprocess.py --dist-dir $payloadDir --app-name RUSTDESK2.0 --version $version --manufacturer 'RUSTDESK2.0 Project' --custom
         if ($LASTEXITCODE -ne 0) { throw 'MSI 预处理失败。' }
         & $msbuild ./msi.sln /restore /p:RestorePackagesConfig=true /p:Configuration=Release /p:Platform=x64 /m /verbosity:minimal
         if ($LASTEXITCODE -ne 0) { throw 'MSI 编译失败。' }
     } finally { Pop-Location }
 
-    $packageName = "vntcrustdesk-$version-windows-x64"
+    $packageName = "RUSTDESK2.0-$version-windows-x64"
     $msiPath = Join-Path $outputDir "$packageName.msi"
     $zipPath = Join-Path $outputDir "$packageName-portable.zip"
     Copy-Item -LiteralPath (Join-Path $msiDir 'Package/bin/x64/Release/en-US/Package.msi') -Destination $msiPath -Force
