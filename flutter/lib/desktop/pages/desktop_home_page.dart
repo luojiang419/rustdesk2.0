@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/animated_rotation_widget.dart';
-import 'package:flutter_hbb/common/widgets/custom_password.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/connection_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
@@ -916,15 +915,6 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
       (await bind.mainGetCommon(key: "permanent-password-set")) == "true";
   final presetPassword = permanentPasswordSet && !localPasswordSet;
   var canSubmit = false;
-  final RxString rxPass = "".obs;
-  final rules = [
-    DigitValidationRule(),
-    UppercaseValidationRule(),
-    LowercaseValidationRule(),
-    // SpecialCharacterValidationRule(),
-    MinCharactersValidationRule(8),
-  ];
-  final maxLength = bind.mainMaxEncryptLen();
   final statusTip = localPasswordSet
       ? translate('password-hidden-tip')
       : (presetPassword ? translate('preset-password-in-use-tip') : '');
@@ -933,7 +923,7 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
 
   gFFI.dialogManager.show((setState, close, context) {
     updateCanSubmit() {
-      canSubmit = p0.text.trim().isNotEmpty || p1.text.trim().isNotEmpty;
+      canSubmit = p0.text.isNotEmpty || p1.text.isNotEmpty;
     }
 
     submit() async {
@@ -944,18 +934,8 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
         errMsg0 = "";
         errMsg1 = "";
       });
-      final pass = p0.text.trim();
-      if (pass.isNotEmpty) {
-        final Iterable violations = rules.where((r) => !r.validate(pass));
-        if (violations.isNotEmpty) {
-          setState(() {
-            errMsg0 =
-                '${translate('Prompt')}: ${violations.map((r) => r.name).join(', ')}';
-          });
-          return;
-        }
-      }
-      if (p1.text.trim() != pass) {
+      final pass = p0.text;
+      if (p1.text != pass) {
         setState(() {
           errMsg1 =
               '${translate('Prompt')}: ${translate("The confirmation is not identical.")}';
@@ -996,28 +976,23 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
                 Expanded(
                   child: TextField(
                     obscureText: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
                     decoration: InputDecoration(
                         labelText: translate('Password'),
                         errorText: errMsg0.isNotEmpty ? errMsg0 : null),
                     controller: p0,
                     autofocus: true,
                     onChanged: (value) {
-                      rxPass.value = value.trim();
                       setState(() {
                         errMsg0 = '';
                         updateCanSubmit();
                       });
                     },
-                    maxLength: maxLength,
                   ).workaroundFreezeLinuxMint(),
                 ),
               ],
             ),
-            Row(
-              children: [
-                Expanded(child: PasswordStrengthIndicator(password: rxPass)),
-              ],
-            ).marginOnly(top: 2, bottom: showStatusTipOnMobile ? 2 : 8),
             SizedBox(
               height: showStatusTipOnMobile ? 0.0 : 8.0,
             ),
@@ -1026,6 +1001,8 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
                 Expanded(
                   child: TextField(
                     obscureText: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
                     decoration: InputDecoration(
                         labelText: translate('Confirmation'),
                         errorText: errMsg1.isNotEmpty ? errMsg1 : null),
@@ -1036,7 +1013,6 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
                         updateCanSubmit();
                       });
                     },
-                    maxLength: maxLength,
                   ).workaroundFreezeLinuxMint(),
                 ),
               ],
@@ -1056,24 +1032,6 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
             SizedBox(
               height: showStatusTipOnMobile ? 0.0 : 8.0,
             ),
-            Obx(() => Wrap(
-                  runSpacing: showStatusTipOnMobile ? 2.0 : 8.0,
-                  spacing: 4,
-                  children: rules.map((e) {
-                    var checked = e.validate(rxPass.value.trim());
-                    return Chip(
-                        label: Text(
-                          e.name,
-                          style: TextStyle(
-                              color: checked
-                                  ? const Color(0xFF0A9471)
-                                  : Color.fromARGB(255, 198, 86, 157)),
-                        ),
-                        backgroundColor: checked
-                            ? const Color(0xFFD0F7ED)
-                            : Color.fromARGB(255, 247, 205, 232));
-                  }).toList(),
-                ))
           ],
         ),
       ),
