@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/widgets/api_server_warning.dart';
 import 'package:flutter_hbb/common/widgets/toolbar.dart';
@@ -188,7 +189,8 @@ void showServerSettings(
     } else {
       content = SizedBox(
         width: isDesktop || isWebDesktop ? 620 : double.maxFinite,
-        height: isDesktop || isWebDesktop ? 460 : 420,
+        height: math.min(MediaQuery.of(context).size.height * 0.6,
+            isDesktop || isWebDesktop ? 460.0 : 420.0),
         child: Stack(
           children: [
             Padding(

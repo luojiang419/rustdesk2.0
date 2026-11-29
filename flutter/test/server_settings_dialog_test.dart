@@ -2,8 +2,53 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/mobile/widgets/dialog.dart';
+import 'package:flutter_hbb/generated_bridge.dart';
+import 'package:flutter_hbb/models/platform_model.dart';
+
+class _ServerBinding extends Fake implements RustdeskImpl {
+  @override
+  String translate({required String name, required String locale, dynamic hint}) =>
+      name;
+
+  @override
+  Future<String> mainGetServerProfiles({dynamic hint}) async => '[]';
+
+  @override
+  Future<String> mainImportServerProfilesFromDoc(
+          {required String path, dynamic hint}) async =>
+      '[]';
+
+  @override
+  Future<String> mainTestServerProfiles(
+          {required String json, dynamic hint}) async =>
+      '[]';
+}
 
 void main() {
+  testWidgets('add server stays reachable in a short desktop window',
+      (tester) async {
+    platformFFI.setBindingForTesting(_ServerBinding());
+    tester.view.physicalSize = const Size(800, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final overlay = OverlayKeyState();
+    final manager = OverlayDialogManager()..setOverlayState(overlay);
+    addTearDown(manager.dismissAll);
+    await tester.pumpWidget(MaterialApp(
+      home: Overlay(
+        key: overlay.key,
+        initialEntries: [OverlayEntry(builder: (_) => const Scaffold())],
+      ),
+    ));
+    showServerSettings(manager, (callback) => callback());
+    await tester.pumpAndSettle();
+
+    expect(find.byType(FloatingActionButton).hitTestable(), findsOneWidget);
+    manager.dismissAll();
+    await tester.pumpAndSettle();
+  });
+
   test('server profile json roundtrip keeps independent server key', () {
     final profile = ServerProfileConfig(
       id: 'server-a',
