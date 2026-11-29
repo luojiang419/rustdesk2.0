@@ -153,6 +153,7 @@ def read_lines_and_start_index(file_path, tag_start, tag_end):
     if index_end == -1:
         print(f'Error: end tag "{tag_end}" not found')
         return None, None
+    del lines[index_start + 1:index_end]
     return lines, index_start
 
 
