@@ -4,12 +4,12 @@
 
 ## 当前状态
 
-- 状态：Mac Intel 版本构建、打包、本机运行及界面检查完成，DMG/ZIP 已回传并校验，代码已本地提交；交付清理完成，新应用保留运行。
-- 下一步：用户可使用 DMG 安装，配置服务器并授予屏幕录制权限后进行真实远控联机验收。
-- TODO：本轮开发与交付无剩余。真实远控联机依赖用户服务器配置及系统隐私授权，不属于已通过项目。
+- 状态：网络同步完成，Mac 已就绪；权限操作已推进到 macOS 账户认证，等待用户在系统对话框完成验证。
+- 下一步：用户完成“修改设置”的账户验证后，继续确认屏幕录制、辅助功能及输入监听，再从 Windows 连接 Mac 验证画面。
+- TODO：系统认证后的权限确认、真实连接、临时传输清理、更新联机验证记录。
 - 最近验证：两端 Flutter 全套各 216 通过、3 跳过；Mac 隔离 HOME 原生隧道专项 1 通过；Mac 更新脚本 2 通过；plist 品牌回归修改前 2 失败、修改后 2 通过；libsodium Release 自检 77 通过；Rust/Flutter Release 构建通过；新程序 --version 返回 1.5.5；DMG/ZIP 209 项载荷一致且签名校验通过。
 - 分支：`feature/macos-build`；从 `feature/tcp-tunnel-main-tab` 创建；功能提交 `d0f0d2896`，打包入口基线 `afb287385`；仅本地提交，未推送。
-- 阻塞：无编译或本机启动阻塞。首页显示未就绪，Mac 服务器列表为空且屏幕录制未授权；未声称真实远控联机通过，未自动修改系统隐私权限。
+- 阻塞：macOS“系统设置”要求账户密码认证，当前显示“取消/修改设置”对话框；已请求用户在 Mac 桌面自行输入密码，不读取或代填账户密码。尚未声称真实远控联机通过。
 
 ## 目标与范围
 
@@ -77,6 +77,18 @@
 - 本机交付目录：`dist/macos/`。包为 ad-hoc 开发验证签名，未执行 Apple 公证、发布更新通道或 GitHub 上传。仅验证 Intel x86_64，未验证 Apple Silicon 原生构建。
 - 证据：`build_logs/macos-{build-client,repackage-final,native-tunnel-isolated}.log`、`macos-package-verification.json`，以及 `macos-gui-{home-clean,tcp,network,servers}.png`。首轮原生专项日志为 `macos-native-tunnel-test.log`。
 - 当前应用保留运行，服务器弹窗已关闭，停留在网络设置页面。两端临时 HTTP 服务已停止；专用 Codex 终端会话在交付后结束，用户原有会话保留。
+
+## 追加联机配置授权（2026-11-30）
+
+- 用户明确要求自动配置权限、同步本地网络配置并连接 Mac；允许本轮正常的应用安装、网络配置同步和 Mac 系统权限界面操作。
+- 本机配置来源为 `%APPDATA%/rustdesk2.0/config/RUSTDESK2.02.toml`，包含两台启用服务器，首选 `81.71.49.16`，另一台 `115.231.35.105`。
+- 仅同步服务器配置、公钥、首选、切换阈值和直连选项，不复制 Windows 设备 ID、密码、私钥、信任设备或解锁 PIN。
+- 临时传输目录为未提交的 `build_logs/mac-connect-transfer/`；导出数据不提交。Mac 现有网络配置在其 `build_logs/mac-connect-private/` 内按文件备份。
+- 使用 UU 专用会话 `codex-rustdesk-connect`；用户原有 session1/session2 保留。
+- 应用已复制到 `/Applications/RUSTDESK2.0.app` 并从该路径启动；GUI PID `47375`。Mac 原设备 ID `5109635` 保留，网络同步后首页为绿色“就绪”。
+- 已通过系统正常界面对 `RUSTDESK2` 的屏幕录制开关执行授权，随后系统弹出账户验证；不能仅依据界面暂时显示 checked=1 判定授权已最终生效。辅助功能与输入监听尚待此认证完成后继续。
+- `sudo -n true` 返回 1，没有可复用的非交互管理员认证。未修改 TCC 数据库、SIP 或系统安全策略。
+- 联机阶段临时服务：Windows `10.10.10.2:18765`，对应 exec session `81141`；Mac `10.10.10.4:18766` 仅提供 `build_logs/mac-connect-state/`，PID 位于 `build_logs/connect-http.pid`。UU exec session 为 `74923`；恢复时先核对其存活状态。
 
 | 产物 | 字节数 | SHA256 |
 | --- | ---: | --- |
