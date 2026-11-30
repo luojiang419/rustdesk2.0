@@ -1072,7 +1072,7 @@ class FfiModel with ChangeNotifier {
     if (showNoteEdit) {
       await showConnEndAuditDialogCloseCanceled(
           ffi: parent.target!, type: type, title: title, text: text);
-      closeConnection();
+      closeConnection(sessionId: parent.target?.sessionId);
     } else {
       VoidCallback? onSubmit;
       if (noteAllowed && hasRetry) {
@@ -1082,7 +1082,7 @@ class FfiModel with ChangeNotifier {
           _timer = null;
           await showConnEndAuditDialogCloseCanceled(
               ffi: ffi, type: type, title: title, text: text);
-          closeConnection();
+          closeConnection(sessionId: parent.target?.sessionId);
         };
       }
       msgBox(sessionId, type, title, text, link, dialogManager,
@@ -1123,7 +1123,7 @@ class FfiModel with ChangeNotifier {
     clearPermissions();
     dialogManager.dismissAll();
     dialogManager.showLoading(translate('Connecting...'),
-        onCancel: closeConnection);
+        onCancel: () => closeConnection(sessionId: sessionId));
   }
 
   Future<void> showRelayHintDialog(
@@ -1146,13 +1146,13 @@ class FfiModel with ChangeNotifier {
           ffi: parent.target!, type: type, title: title, text: text2)) {
         return;
       }
-      closeConnection();
+      closeConnection(sessionId: parent.target?.sessionId);
       return;
     }
 
     dialogManager.show(tag: '$sessionId-$type', (setState, close, context) {
       onClose() {
-        closeConnection();
+        closeConnection(sessionId: parent.target?.sessionId);
         close();
       }
 
@@ -1184,7 +1184,7 @@ class FfiModel with ChangeNotifier {
   void showConnectedWaitingForImage(OverlayDialogManager dialogManager,
       SessionID sessionId, String type, String title, String text) {
     onClose() {
-      closeConnection();
+      closeConnection(sessionId: parent.target?.sessionId);
     }
 
     if (waitForFirstImage.isFalse) return;

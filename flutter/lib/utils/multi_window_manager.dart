@@ -8,6 +8,7 @@ import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/main.dart';
 import 'package:flutter_hbb/models/input_model.dart';
+import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
 
 /// must keep the order
 // ignore: constant_identifier_names
@@ -345,6 +346,15 @@ class RustDeskMultiWindowManager {
     bool? forceRelay,
     String? connToken,
   }) async {
+    if (!isRDP) {
+      await DesktopTabPage.openTcpTunnel(remoteId,
+          password: password,
+          loginMethod: loginMethod,
+          isSharedPassword: isSharedPassword,
+          forceRelay: forceRelay,
+          connToken: connToken);
+      return MultiWindowCallResult(kMainWindowId, null);
+    }
     return await newSession(
       WindowType.PortForward,
       kWindowEventNewPortForward,

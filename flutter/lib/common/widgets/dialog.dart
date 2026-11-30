@@ -25,7 +25,7 @@ void clientClose(SessionID sessionId, FFI ffi) async {
     if (await showConnEndAuditDialogCloseCanceled(ffi: ffi)) {
       return;
     }
-    closeConnection();
+    closeConnection(sessionId: sessionId);
   } else {
     msgBox(sessionId, 'info', 'Close', 'Are you sure to close the connection?',
         '', ffi.dialogManager);
@@ -902,7 +902,7 @@ void wrongPasswordDialog(SessionID sessionId,
   dialogManager.show((setState, close, context) {
     cancel() {
       close();
-      closeConnection();
+      closeConnection(sessionId: sessionId);
     }
 
     submit() {
@@ -989,7 +989,7 @@ _connectDialog(
   dialogManager.show((setState, close, context) {
     cancel() {
       close();
-      closeConnection();
+      closeConnection(sessionId: sessionId);
     }
 
     submit() {
@@ -1021,7 +1021,7 @@ _connectDialog(
             dialogManager);
       } else {
         dialogManager.showLoading(translate('Logging in...'),
-            onCancel: closeConnection);
+            onCancel: () => closeConnection(sessionId: sessionId));
       }
     }
 
@@ -1399,7 +1399,7 @@ void showWaitAcceptDialog(SessionID sessionId, String type, String title,
   dialogManager.dismissAll();
   dialogManager.show((setState, close, context) {
     onCancel() {
-      closeConnection();
+      closeConnection(sessionId: sessionId);
     }
 
     return CustomAlertDialog(
@@ -1822,7 +1822,7 @@ void showConfirmSwitchSidesDialog(
   dialogManager.show((setState, close, context) {
     submit() async {
       await bind.sessionSwitchSides(sessionId: sessionId);
-      closeConnection(id: id);
+      closeConnection(id: id, sessionId: sessionId);
     }
 
     return CustomAlertDialog(
@@ -2369,14 +2369,14 @@ void enter2FaDialog(
   dialogManager.show((setState, close, context) {
     cancel() {
       close();
-      closeConnection();
+      closeConnection(sessionId: sessionId);
     }
 
     submit() {
       gFFI.send2FA(sessionId, controller.text.trim(), trustThisDevice.value);
       close();
       dialogManager.showLoading(translate('Logging in...'),
-          onCancel: closeConnection);
+          onCancel: () => closeConnection(sessionId: sessionId));
     }
 
     late Dialog2FaField codeField;

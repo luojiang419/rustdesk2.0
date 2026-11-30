@@ -700,7 +700,14 @@ String formatDurationToTime(Duration duration) {
   return "${totalTime.toString().padLeft(2, "0")}:${mins.toString().padLeft(2, "0")}:${secs.toString().padLeft(2, "0")}";
 }
 
-closeConnection({String? id}) {
+final Map<SessionID, VoidCallback> sessionCloseHandlers = {};
+
+closeConnection({String? id, SessionID? sessionId}) {
+  final closeSession = sessionCloseHandlers[sessionId];
+  if (closeSession != null) {
+    closeSession();
+    return;
+  }
   if (isAndroid || isIOS) {
     () async {
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
@@ -715,6 +722,7 @@ closeConnection({String? id}) {
       stateGlobal.isInMainPage = true;
     } else {
       final controller = Get.find<DesktopTabController>();
+      if (controller.tabType == DesktopTabType.main) return;
       if (controller.tabType == DesktopTabType.terminal &&
           controller.onCloseWindow != null) {
         // Terminal windows are scoped to one peer. The optional id passed to
@@ -1192,7 +1200,7 @@ void msgBox(SessionID sessionId, String type, String title, String text,
         value: 'N',
       );
       dialogManager.dismissAll();
-      closeConnection();
+      closeConnection(sessionId: sessionId);
     }
 
     void continueSession() {
@@ -1234,8 +1242,10 @@ void msgBox(SessionID sessionId, String type, String title, String text,
       onSubmit.call();
     } else {
       // https://github.com/rustdesk/rustdesk/blob/5e9a31340b899822090a3731769ae79c6bf5f3e5/src/ui/common.tis#L263
-      if (!type.contains("custom") && desktopType != DesktopType.portForward) {
-        closeConnection();
+      if (!type.contains("custom") &&
+          desktopType != DesktopType.portForward &&
+          !sessionCloseHandlers.containsKey(sessionId)) {
+        closeConnection(sessionId: sessionId);
       }
     }
   }
@@ -2868,6 +2878,7 @@ bool isRunningInPortableMode() {
 
 /// Window status callback
 Future<void> onActiveWindowChanged() async {
+  if (sessionCloseHandlers.isNotEmpty) return;
   print(
       "[MultiWindowHandler] active window changed: ${rustDeskWinManager.getActiveWindows()}");
   if (rustDeskWinManager.getActiveWindows().isEmpty) {

@@ -30,7 +30,8 @@ class PortForwardPage extends StatefulWidget {
     required this.id,
     required this.password,
     this.loginMethod = '',
-    required this.tabController,
+    this.tabController,
+    this.managedFFI,
     required this.isRDP,
     required this.isSharedPassword,
     this.forceRelay,
@@ -39,7 +40,8 @@ class PortForwardPage extends StatefulWidget {
   final String id;
   final String? password;
   final String loginMethod;
-  final DesktopTabController tabController;
+  final DesktopTabController? tabController;
+  final FFI? managedFFI;
   final bool isRDP;
   final bool? forceRelay;
   final bool? isSharedPassword;
@@ -67,28 +69,35 @@ class _PortForwardPageState extends State<PortForwardPage>
   @override
   void initState() {
     super.initState();
-    _ffi = FFI(null);
-    _ffi.start(widget.id,
-        isPortForward: true,
-        password: widget.password,
-        loginMethod: widget.loginMethod,
-        isSharedPassword: widget.isSharedPassword,
-        forceRelay: widget.forceRelay,
-        connToken: widget.connToken,
-        isRdp: widget.isRDP);
-    Get.put<FFI>(_ffi, tag: 'pf_${widget.id}');
+    _ffi = widget.managedFFI ?? FFI(null);
+    if (widget.managedFFI == null) {
+      _ffi.start(widget.id,
+          isPortForward: true,
+          password: widget.password,
+          loginMethod: widget.loginMethod,
+          isSharedPassword: widget.isSharedPassword,
+          forceRelay: widget.forceRelay,
+          connToken: widget.connToken,
+          isRdp: widget.isRDP);
+      Get.put<FFI>(_ffi, tag: 'pf_${widget.id}');
+    }
     debugPrint("Port forward page init success with id ${widget.id}");
     // Call onSelected in post frame callback, since we cannot guarantee that the callback will not call setState.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      widget.tabController.onSelected?.call(widget.id);
+      widget.tabController?.onSelected?.call(widget.id);
     });
   }
 
   @override
   void dispose() {
-    _ffi.close();
-    _ffi.dialogManager.dismissAll();
-    Get.delete<FFI>(tag: 'pf_${widget.id}');
+    if (widget.managedFFI == null) {
+      _ffi.close();
+      _ffi.dialogManager.dismissAll();
+      Get.delete<FFI>(tag: 'pf_${widget.id}');
+    }
+    localPortController.dispose();
+    remoteHostController.dispose();
+    remotePortController.dispose();
     super.dispose();
   }
 
@@ -144,7 +153,9 @@ class _PortForwardPageState extends State<PortForwardPage>
                       style: const TextStyle(fontSize: 16, color: Colors.white),
                     ),
                     Text(
-                      translate('not_close_tcp_tip'),
+                      widget.managedFFI == null
+                          ? translate('not_close_tcp_tip')
+                          : '切换页面或隐藏主窗口不会停止隧道',
                       style: const TextStyle(
                           fontSize: 10, color: Color(0xFFDDDDDD), height: 1.2),
                     )

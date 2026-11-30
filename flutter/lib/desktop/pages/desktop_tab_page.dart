@@ -3,6 +3,8 @@ import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
+import 'package:flutter_hbb/desktop/pages/tcp_tunnel_page.dart';
+import 'package:flutter_hbb/models/tcp_tunnel_model.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -17,6 +19,22 @@ class DesktopTabPage extends StatefulWidget {
 
   @override
   State<DesktopTabPage> createState() => _DesktopTabPageState();
+
+  static Future<void> openTcpTunnel(String id,
+      {String? password,
+      String loginMethod = '',
+      bool? isSharedPassword,
+      bool? forceRelay,
+      String? connToken}) async {
+    Get.find<DesktopTabController>().jumpToByKey(kTabLabelTcpTunnelPage);
+    await Get.find<TcpTunnelModel>().open(id,
+        password: password,
+        loginMethod: loginMethod,
+        isSharedPassword: isSharedPassword,
+        forceRelay: forceRelay,
+        connToken: connToken);
+    await windowOnTop(null);
+  }
 
   static void onAddSetting(
       {SettingsTabKey initialPage = SettingsTabKey.general}) {
@@ -39,10 +57,12 @@ class DesktopTabPage extends StatefulWidget {
 
 class _DesktopTabPageState extends State<DesktopTabPage> {
   final tabController = DesktopTabController(tabType: DesktopTabType.main);
+  final tunnelModel = TcpTunnelModel();
 
   _DesktopTabPageState() {
     RemoteCountState.init();
     Get.put<DesktopTabController>(tabController);
+    Get.put<TcpTunnelModel>(tunnelModel);
     tabController.add(TabInfo(
         key: kTabLabelHomePage,
         label: kTabLabelHomePage,
@@ -52,6 +72,19 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
         page: DesktopHomePage(
           key: const ValueKey(kTabLabelHomePage),
         )));
+    if (!bind.isIncomingOnly()) {
+      if (!bind.isDisableSettings()) DesktopTabPage.onAddSetting();
+      tabController.add(TabInfo(
+          key: kTabLabelTcpTunnelPage,
+          label: kTabLabelTcpTunnelPage,
+          selectedIcon: Icons.account_tree,
+          unselectedIcon: Icons.account_tree_outlined,
+          closable: false,
+          page: TcpTunnelPage(
+              key: const ValueKey(kTabLabelTcpTunnelPage),
+              model: tunnelModel)));
+      tabController.jumpToByKey(kTabLabelHomePage);
+    }
     if (bind.isIncomingOnly()) {
       tabController.onSelected = (key) {
         if (key == kTabLabelHomePage) {
@@ -68,6 +101,9 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!bind.isIncomingOnly()) tunnelModel.restore();
+    });
     // HardwareKeyboard.instance.addHandler(_handleKeyEvent);
   }
 
@@ -85,6 +121,8 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
   void dispose() {
     // HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     Get.delete<DesktopTabController>();
+    Get.delete<TcpTunnelModel>();
+    tunnelModel.dispose();
 
     super.dispose();
   }
