@@ -19,4 +19,12 @@ $env:PATH = 'F:\app\rustdesk\flutter\build\windows\x64\runner\Release;' + $env:P
 & D:\flutter\bin\flutter.bat test --no-pub test/native/tcp_tunnel_listener_test.dart
 ```
 
-未提供 DLL 路径时此项默认跳过。该测试检查本机监听与生命周期，不代表完成了远端认证及数据转发联机验收。
+macOS 在仓库根目录使用本机 Release 动态库执行，环境变量沿用原名。使用隔离入口，避免原生内核把测试设备写为用户最近连接 ID：
+
+```bash
+bash res/installer/macos/test-native-tunnel.sh
+```
+
+macOS 的端口占用错误码是 `48`，Windows 为 `10048`，探针按系统判断。入口给测试进程单独设置临时 HOME，保留原 Pub 缓存路径；结束后清理临时目录。2026-11-30 已在 macOS 14.8.9 / Flutter 3.44.2 实测通过。
+
+直接运行 Dart 测试且未提供动态库路径时默认跳过。该测试检查本机监听与生命周期，不代表完成了远端认证及数据转发联机验收。

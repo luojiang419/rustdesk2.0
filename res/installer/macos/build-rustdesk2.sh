@@ -53,7 +53,7 @@ bash .github/scripts/sign-macos-app.sh \
 
 mkdir -p "$dist"
 ditto -c -k --keepParent "$app" "$dist/$package.zip"
-hdiutil create -volname RUSTDESK2.0 -srcfolder "$stage" \
+hdiutil create -ov -volname RUSTDESK2.0 -srcfolder "$stage" \
   -format UDZO "$dist/$package.dmg"
 (
   cd "$dist"

@@ -66,7 +66,7 @@ Future<bool> _isListening(int port) async {
     await probe.close();
     return false;
   } on SocketException catch (error) {
-    if (error.osError?.errorCode != 10048) rethrow;
+    if (error.osError?.errorCode != (Platform.isMacOS ? 48 : 10048)) rethrow;
     return true;
   }
 }
@@ -120,6 +120,6 @@ void main() {
     }
   },
       skip: dll == null
-          ? '设置 RUSTDESK_TUNNEL_NATIVE_DLL 后执行 Windows 原生监听验证'
+          ? '设置 RUSTDESK_TUNNEL_NATIVE_DLL 后执行原生动态库监听验证'
           : false);
 }
