@@ -4086,16 +4086,18 @@ class FFI {
     cmFileModel = CmFileModel(WeakReference(this));
     textureModel = TextureModel(WeakReference(this));
     shortcutModel = ShortcutModel(WeakReference(this));
+    lanPeersModel = Peers(
+        name: PeersModelName.lan, loadEvent: LoadEvent.lan, getInitPeers: null);
     recentPeersModel = Peers(
         name: PeersModelName.recent,
         loadEvent: LoadEvent.recent,
+        lanSource: lanPeersModel,
         getInitPeers: null);
     favoritePeersModel = Peers(
         name: PeersModelName.favorite,
         loadEvent: LoadEvent.favorite,
+        lanSource: lanPeersModel,
         getInitPeers: null);
-    lanPeersModel = Peers(
-        name: PeersModelName.lan, loadEvent: LoadEvent.lan, getInitPeers: null);
   }
 
   /// Mobile reuse FFI
@@ -4118,6 +4120,7 @@ class FFI {
     bool isTerminal = false,
     String? switchUuid,
     String? password,
+    String? lanEndpoint,
     bool? isSharedPassword,
     String? connToken,
     bool? forceRelay,
@@ -4125,7 +4128,7 @@ class FFI {
     int? display,
     List<int>? displays,
     String loginMethod = '',
-  }) {
+  }) async {
     closed = false;
     if (isMobile) mobileReset();
     assert(
@@ -4172,6 +4175,12 @@ class FFI {
         connToken: connToken,
         loginMethod: loginMethod,
       );
+      if (addRes.isEmpty && lanEndpoint != null && lanEndpoint.isNotEmpty) {
+        this.id = id;
+        await bind.sessionSetCommon(
+            sessionId: sessionId, key: 'lan-endpoint', value: lanEndpoint);
+        if (closed) return;
+      }
     } else if (display != null) {
       if (displays == null) {
         debugPrint(

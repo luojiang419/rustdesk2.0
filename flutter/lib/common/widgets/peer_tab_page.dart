@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:bot_toast/bot_toast.dart';
@@ -76,6 +77,26 @@ class _PeerTabPageState extends State<PeerTabPage>
     _loadLocalOptions();
   }
 
+  Timer? _scanTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    if (isDesktop) bind.mainLoadFavPeers();
+    if (isDesktop && gFFI.peerTabModel.isEnabled[PeerTabIndex.lan.index]) {
+      bind.mainLoadLanPeers();
+      bind.mainDiscover();
+      _scanTimer = Timer.periodic(
+          const Duration(seconds: 12), (_) => bind.mainDiscover());
+    }
+  }
+
+  @override
+  void dispose() {
+    _scanTimer?.cancel();
+    super.dispose();
+  }
+
   void _loadLocalOptions() {
     final uiType = bind.getLocalFlutterOption(k: kOptionPeerCardUiType);
     if (uiType != '') {
@@ -110,8 +131,20 @@ class _PeerTabPageState extends State<PeerTabPage>
       textBaseline: TextBaseline.ideographic,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (isDesktop) ...[
+          Row(children: [
+            Expanded(
+                child: Text(translate('Device list'),
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleLarge
+                        ?.copyWith(fontWeight: FontWeight.w700))),
+            ..._landscapeRightActions(context),
+          ]),
+          const SizedBox(height: 12),
+        ],
         Obx(() => SizedBox(
-              height: 32,
+              height: isDesktop ? 38 : 32,
               child: Container(
                 padding: stateGlobal.isPortrait.isTrue
                     ? EdgeInsets.symmetric(horizontal: 2)
@@ -122,7 +155,9 @@ class _PeerTabPageState extends State<PeerTabPage>
                     Expanded(
                         child: visibleContextMenuListener(
                             _createSwitchBar(context))),
-                    if (stateGlobal.isPortrait.isTrue)
+                    if (isDesktop)
+                      const SizedBox.shrink()
+                    else if (stateGlobal.isPortrait.isTrue)
                       ..._portraitRightActions(context)
                     else
                       ..._landscapeRightActions(context)
@@ -142,7 +177,7 @@ class _PeerTabPageState extends State<PeerTabPage>
         buildDefaultDragHandles: false,
         onReorder: model.reorder,
         scrollDirection: Axis.horizontal,
-        physics: NeverScrollableScrollPhysics(),
+        physics: isDesktop ? null : NeverScrollableScrollPhysics(),
         children: model.visibleEnabledOrderedIndexs.map((t) {
           final selected = model.currentTab == t;
           final color = selected
@@ -167,11 +202,36 @@ class _PeerTabPageState extends State<PeerTabPage>
                     onTriggered: isMobile ? mobileShowTabVisibilityMenu : null,
                     child: InkWell(
                       child: Container(
-                        decoration: (hover.value
-                            ? (selected ? decoBorder : deco)
-                            : (selected ? decoBorder : null)),
-                        child: Icon(model.tabIcon(t), color: color)
-                            .paddingSymmetric(horizontal: 4),
+                        padding: isDesktop
+                            ? const EdgeInsets.symmetric(horizontal: 10)
+                            : null,
+                        decoration: isDesktop
+                            ? BoxDecoration(
+                                borderRadius: BorderRadius.circular(9),
+                                color: hover.value || selected
+                                    ? (selected
+                                        ? MyTheme.accent.withOpacity(0.14)
+                                        : Theme.of(context).hoverColor)
+                                    : null)
+                            : (hover.value
+                                ? (selected ? decoBorder : deco)
+                                : (selected ? decoBorder : null)),
+                        child: isDesktop
+                            ? Row(children: [
+                                Icon(model.tabIcon(t),
+                                    size: 16,
+                                    color: selected ? MyTheme.accent : color),
+                                const SizedBox(width: 6),
+                                Text(model.tabTooltip(t),
+                                    style: TextStyle(
+                                        color:
+                                            selected ? MyTheme.accent : color,
+                                        fontWeight: selected
+                                            ? FontWeight.w600
+                                            : FontWeight.normal)),
+                              ])
+                            : Icon(model.tabIcon(t), color: color)
+                                .paddingSymmetric(horizontal: 4),
                       ).paddingSymmetric(horizontal: 4),
                       onTap: isOptionFixed(kOptionPeerTabIndex)
                           ? null
@@ -899,6 +959,25 @@ class _PeerSortDropdownState extends State<PeerSortDropdown> {
     if (!PeerSortType.values.contains(peerSort.value)) {
       _loadLocalOptions();
     }
+  }
+
+  Timer? _scanTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    if (isDesktop && gFFI.peerTabModel.isEnabled[PeerTabIndex.lan.index]) {
+      bind.mainLoadLanPeers();
+      bind.mainDiscover();
+      _scanTimer = Timer.periodic(
+          const Duration(seconds: 12), (_) => bind.mainDiscover());
+    }
+  }
+
+  @override
+  void dispose() {
+    _scanTimer?.cancel();
+    super.dispose();
   }
 
   void _loadLocalOptions() {

@@ -107,12 +107,9 @@ class _PeersViewState extends State<_PeersView>
 
   final _scrollController = ScrollController();
 
-  _PeersViewState() {
-    _startCheckOnlines();
-  }
-
   @override
   void initState() {
+    if (widget.peerTabIndex != PeerTabIndex.lan) _startCheckOnlines();
     windowManager.addListener(this);
     WidgetsBinding.instance.addObserver(this);
     super.initState();
@@ -185,20 +182,27 @@ class _PeersViewState extends State<_PeersView>
     return ChangeNotifierProvider<Peers>.value(
       value: widget.peers,
       child: Consumer<Peers>(builder: (context, peers, child) {
-        if (peers.peers.isEmpty) {
+        if (peers.peers.isEmpty ||
+            (isDesktop &&
+                widget.peerTabIndex == PeerTabIndex.lan &&
+                !peers.peers.any((p) => p.lanOnline == true))) {
           gFFI.peerTabModel.setCurrentTabCachedPeers([]);
           return Center(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(
-                  Icons.sentiment_very_dissatisfied_rounded,
+                  widget.peerTabIndex == PeerTabIndex.lan
+                      ? Icons.devices_rounded
+                      : Icons.folder_open_rounded,
                   color: Theme.of(context).tabBarTheme.labelColor,
                   size: 40,
                 ).paddingOnly(bottom: 10),
                 Text(
                   translate(
-                    _emptyMessages[widget.peers.loadEvent] ?? 'Empty',
+                    widget.peerTabIndex == PeerTabIndex.lan && isDesktop
+                        ? 'Looking for devices on your local network'
+                        : _emptyMessages[widget.peers.loadEvent] ?? 'Empty',
                   ),
                   textAlign: TextAlign.center,
                   style: TextStyle(
@@ -291,7 +295,8 @@ class _PeersViewState extends State<_PeersView>
                           return buildOnePeer(peers[index], false);
                         }));
 
-            if (updateEvent == UpdateEvent.load) {
+            if (updateEvent == UpdateEvent.load &&
+                widget.peerTabIndex != PeerTabIndex.lan) {
               _curPeers.clear();
               _curPeers.addAll(peers.map((e) => e.id));
               _queryOnlines(true);
@@ -346,6 +351,7 @@ class _PeersViewState extends State<_PeersView>
   }
 
   _queryOnlines(bool isLoadEvent) {
+    if (widget.peerTabIndex == PeerTabIndex.lan) return;
     if (_curPeers.isNotEmpty) {
       bind.queryOnlines(ids: _curPeers.toList(growable: false));
       _queryCount = 0;
@@ -360,6 +366,9 @@ class _PeersViewState extends State<_PeersView>
 
   Future<List<Peer>>? matchPeers(
       String searchText, String sortedBy, List<Peer> peers) async {
+    if (isDesktop && widget.peerTabIndex == PeerTabIndex.lan) {
+      peers = peers.where((p) => p.lanOnline == true).toList();
+    }
     if (widget.peerFilter != null) {
       peers = peers.where((peer) => widget.peerFilter!(peer)).toList();
     }
@@ -397,8 +406,10 @@ class _PeersViewState extends State<_PeersView>
       return peers;
     }
     searchText = searchText.toLowerCase();
-    final matches = await Future.wait(
-        peers.map((peer) => matchPeer(searchText, peer, widget.peerTabIndex)));
+    final matches = await Future.wait(peers.map((peer) async =>
+        peer.lanIp.contains(searchText) ||
+        peer.lanName.toLowerCase().contains(searchText) ||
+        await matchPeer(searchText, peer, widget.peerTabIndex)));
     final filteredList = List<Peer>.empty(growable: true);
     for (var i = 0; i < peers.length; i++) {
       if (matches[i]) {
@@ -505,8 +516,10 @@ class DiscoveredPeersView extends BasePeersView {
   @override
   Widget build(BuildContext context) {
     final widget = super.build(context);
-    bind.mainLoadLanPeers();
-    bind.mainDiscover();
+    if (!isDesktop) {
+      bind.mainLoadLanPeers();
+      bind.mainDiscover();
+    }
     return widget;
   }
 }

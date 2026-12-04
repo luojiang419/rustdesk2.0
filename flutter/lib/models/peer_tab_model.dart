@@ -68,6 +68,9 @@ class PeerTabModel with ChangeNotifier {
   String get lastId => _lastId;
 
   PeerTabModel(this.parent) {
+    if (isDesktop) {
+      orders.setAll(0, [2, 1, 0, 3, 4]);
+    }
     // visible
     try {
       final option = bind.getLocalFlutterOption(k: kOptionPeerTabVisible);
@@ -110,7 +113,8 @@ class PeerTabModel with ChangeNotifier {
     }
     // init currentTab
     _currentTab =
-        int.tryParse(bind.getLocalFlutterOption(k: kOptionPeerTabIndex)) ?? 0;
+        int.tryParse(bind.getLocalFlutterOption(k: kOptionPeerTabIndex)) ??
+            orders.first;
     if (_currentTab < 0 || _currentTab >= maxTabCount) {
       _currentTab = 0;
     }
@@ -125,6 +129,10 @@ class PeerTabModel with ChangeNotifier {
   }
 
   String tabTooltip(int index) {
+    if (isDesktop && index == PeerTabIndex.lan.index)
+      return translate('Local network');
+    if (isDesktop && index == PeerTabIndex.recent.index)
+      return translate('Connection history');
     if (index >= 0 && index < tabNames.length) {
       return translate(tabNames[index]);
     }

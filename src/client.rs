@@ -436,6 +436,14 @@ impl Client {
         if config::is_incoming_only() && !is_switch_sides_back(conn_type, &interface).await {
             bail!("Incoming only mode");
         }
+        // A card can supply the current LAN route while authentication and history use the peer ID.
+        let lan_endpoint = interface.get_lch().read().unwrap().lan_endpoint;
+        if let Some(addr) = lan_endpoint.filter(|_| !interface.is_force_relay()) {
+            match connect_tcp_local(addr, None, CONNECT_TIMEOUT).await {
+                Ok(stream) => return Ok(((stream, true, None, None, "TCP"), (0, String::new()), false)),
+                Err(err) => log::debug!("LAN connection to {addr} failed, trying rendezvous: {err}"),
+            }
+        }
         // to-do: remember the port for each peer, so that we can retry easier
         if hbb_common::is_ip_str(peer) {
             return Ok((
@@ -2842,6 +2850,7 @@ pub struct LoginConfigHandler {
     password: Vec<u8>, // remember password for reconnect
     pub remember: bool,
     login_method: login_method::LoginMethod,
+    pub(crate) lan_endpoint: Option<SocketAddr>,
     config: PeerConfig,
     pub port_forward: (String, i32),
     /// This login's `multiplex`, filled with `port_forward` under the turn

@@ -1188,7 +1188,8 @@ pub fn main_get_fav() -> Vec<String> {
 }
 
 pub fn main_store_fav(favs: Vec<String>) {
-    store_fav(favs)
+    store_fav(favs);
+    main_load_fav_peers();
 }
 
 pub fn main_get_peer_sync(id: String) -> SyncReturn<String> {
@@ -2773,6 +2774,10 @@ pub fn main_get_printer_names() -> SyncReturn<String> {
 }
 
 pub fn main_get_common(key: String) -> String {
+    #[cfg(not(target_os = "ios"))]
+    if key == "active-username" {
+        return crate::platform::get_active_username();
+    }
     #[cfg(target_os = "windows")]
     if let Some(action) = key.strip_prefix("modelscope-update-") {
         return crate::updater::modelscope::dispatch(action);
@@ -3051,6 +3056,13 @@ pub fn main_set_common(_key: String, _value: String) {
 
 pub fn session_set_common(session_id: SessionID, key: String, value: String) {
     if let Some(s) = sessions::get_session_by_session_id(&session_id) {
+        if key == "lan-endpoint" {
+            match value.parse() {
+                Ok(addr) => s.lc.write().unwrap().lan_endpoint = Some(addr),
+                Err(err) => log::warn!("Invalid LAN endpoint: {err}"),
+            }
+            return;
+        }
         if key == "continue-insecure-connection"
         {
             s.continue_insecure_connection(value == "Y");

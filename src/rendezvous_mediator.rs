@@ -332,15 +332,9 @@ impl RendezvousMediator {
         tokio::spawn(async move {
             direct_server(server_cloned).await;
         });
-        #[cfg(target_os = "android")]
-        let start_lan_listening = true;
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let start_lan_listening = crate::platform::is_installed();
-        if start_lan_listening {
-            std::thread::spawn(move || {
-                allow_err!(super::lan::start_listening());
-            });
-        }
+        std::thread::spawn(move || {
+            allow_err!(super::lan::start_listening());
+        });
         scrap::codec::test_av1();
         *LAST_NOT_DEPLOYED_REGISTER.lock().await = None;
         loop {
@@ -1400,6 +1394,12 @@ impl RendezvousMediator {
     }
 }
 
+static DIRECT_LISTEN_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+pub(crate) fn direct_listen_port() -> u16 {
+    DIRECT_LISTEN_PORT.load(Ordering::Relaxed)
+}
+
 fn get_direct_port() -> i32 {
     let mut port = Config::get_option("direct-access-port")
         .parse::<i32>()
@@ -1422,6 +1422,7 @@ async fn direct_server(server: ServerPtr) {
             port = get_direct_port();
             match hbb_common::tcp::listen_any(port as _).await {
                 Ok(l) => {
+                    DIRECT_LISTEN_PORT.store(l.local_addr().map(|a| a.port()).unwrap_or(0), Ordering::Relaxed);
                     listener = Some(l);
                     log::info!(
                         "Direct server listening on: {:?}",
@@ -1446,6 +1447,7 @@ async fn direct_server(server: ServerPtr) {
         }
         if let Some(l) = listener.as_mut() {
             if disabled || port != get_direct_port() {
+                DIRECT_LISTEN_PORT.store(0, Ordering::Relaxed);
                 log::info!("Exit direct access listen");
                 listener = None;
                 continue;

@@ -2565,6 +2565,7 @@ connectMainDesktop(String id,
     required bool isRDP,
     bool? forceRelay,
     String? password,
+    String? lanEndpoint,
     String? connToken,
     bool? isSharedPassword,
     String loginMethod = ''}) async {
@@ -2598,6 +2599,7 @@ connectMainDesktop(String id,
         forceRelay: forceRelay);
   } else {
     await rustDeskWinManager.newRemoteDesktop(id,
+        lanEndpoint: lanEndpoint,
         loginMethod: loginMethod,
         password: password,
         isSharedPassword: isSharedPassword,
@@ -2618,6 +2620,7 @@ connect(BuildContext context, String id,
     bool isRDP = false,
     bool forceRelay = false,
     String? password,
+    String? lanEndpoint,
     String? connToken,
     bool? isSharedPassword,
     String loginMethod = ''}) async {
@@ -2645,6 +2648,7 @@ connect(BuildContext context, String id,
     if (desktopType == DesktopType.main) {
       await connectMainDesktop(
         id,
+        lanEndpoint: lanEndpoint,
         loginMethod: loginMethod,
         isFileTransfer: isFileTransfer,
         isViewCamera: isViewCamera,
@@ -2658,6 +2662,7 @@ connect(BuildContext context, String id,
     } else {
       await rustDeskWinManager.call(WindowType.Main, kWindowConnect, {
         'id': id,
+        'lanEndpoint': lanEndpoint,
         'isFileTransfer': isFileTransfer,
         'isViewCamera': isViewCamera,
         'isTerminal': isTerminal,

@@ -226,6 +226,7 @@ class RustDeskMultiWindowManager {
     String remoteId,
     List<int> windows, {
     String? password,
+    String? lanEndpoint,
     String loginMethod = '',
     bool? forceRelay,
     String? switchUuid,
@@ -236,6 +237,8 @@ class RustDeskMultiWindowManager {
     var params = {
       "type": type.index,
       "id": remoteId,
+      if (lanEndpoint != null && lanEndpoint.isNotEmpty)
+        "lanEndpoint": lanEndpoint,
       "password": password,
       "forceRelay": forceRelay
     };
@@ -275,6 +278,7 @@ class RustDeskMultiWindowManager {
   Future<MultiWindowCallResult> newRemoteDesktop(
     String remoteId, {
     String? password,
+    String? lanEndpoint,
     String loginMethod = '',
     bool? isSharedPassword,
     String? switchUuid,
@@ -285,6 +289,7 @@ class RustDeskMultiWindowManager {
       kWindowEventNewRemoteDesktop,
       remoteId,
       _remoteDesktopWindows,
+      lanEndpoint: lanEndpoint,
       password: password,
       loginMethod: loginMethod,
       forceRelay: forceRelay,

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/remote_code_field.dart';
+import 'package:flutter_hbb/common/widgets/device_input_dialog.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/connection_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
@@ -48,6 +49,9 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   var watchIsCanRecordAudio = false;
   Timer? _updateTimer;
   bool isCardClosed = false;
+  static const _nameOption = 'lan-device-name';
+  String _deviceName = '';
+  String _username = '';
 
   final RxBool _editHover = false.obs;
   final RxBool _block = false.obs;
@@ -88,7 +92,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         alignment: Alignment.center,
         child: loadLogo(),
       ),
-      buildTip(context),
+      if (isOutgoingOnly) buildTip(context) else _buildDeviceIdentity(context),
       if (!isOutgoingOnly) buildIDBoard(context),
       if (!isOutgoingOnly) buildPasswordBoard(context),
       FutureBuilder<Widget>(
@@ -134,14 +138,14 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           children: [
             Column(
               children: [
-                SingleChildScrollView(
+                Expanded(
+                    child: SingleChildScrollView(
                   controller: _leftPaneScrollController,
                   child: Column(
                     key: _childKey,
                     children: children,
                   ),
-                ),
-                Expanded(child: Container())
+                ))
               ],
             ),
             if (isOutgoingOnly)
@@ -173,6 +177,44 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               )
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _editDeviceName() async {
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => DeviceInputDialog(
+        title: translate('Device name'),
+        detail: "${translate('Use computer username')} · $_username",
+        initialValue: _deviceName,
+      ),
+    );
+    if (result == null) return;
+    await bind.mainSetOption(key: _nameOption, value: result.trim());
+    if (mounted)
+      setState(() => _deviceName = bind.mainGetOptionSync(key: _nameOption));
+  }
+
+  Widget _buildDeviceIdentity(BuildContext context) {
+    final name = _deviceName.isEmpty ? _username : _deviceName;
+    return ListTile(
+      contentPadding: const EdgeInsets.fromLTRB(18, 8, 8, 6),
+      title: Text(translate('Your Desktop'),
+          style: Theme.of(context).textTheme.bodySmall),
+      subtitle: Text(name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context)
+              .textTheme
+              .titleMedium
+              ?.copyWith(fontWeight: FontWeight.w600)),
+      trailing: IconButton(
+        tooltip: translate('Device name'),
+        icon: const Icon(Icons.edit_outlined, size: 17),
+        onPressed: bind.isDisableSettings() || isOptionFixed(_nameOption)
+            ? null
+            : _editDeviceName,
       ),
     );
   }
@@ -355,9 +397,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       });
     }
     if (isWindows && updateUrl.isNotEmpty && !isCardClosed) {
-      return buildInstallCard('Status',
+      return buildInstallCard(
+          'Status',
           '发现 RUSTDESK2.0 新版本 ${rustdeskUpdater.info['latestVersion'] ?? ''}',
-          'Update', () => DesktopSettingPage.switch2page(SettingsTabKey.update),
+          'Update',
+          () => DesktopSettingPage.switch2page(SettingsTabKey.update),
           closeButton: true);
     }
     if (!bind.isCustomClient() &&
@@ -506,7 +550,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               exit(0);
             }
           },
-          child: Text(quitButtonText.isEmpty ? translate('Quit') : quitButtonText),
+          child:
+              Text(quitButtonText.isEmpty ? translate('Quit') : quitButtonText),
         ),
       ).marginAll(14);
     }
@@ -637,6 +682,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   @override
   void initState() {
     super.initState();
+    _deviceName = bind.mainGetOptionSync(key: _nameOption);
+    bind.mainGetCommon(key: 'active-username').then((name) {
+      if (mounted) setState(() => _username = name);
+    });
     _updateTimer = periodic_immediate(const Duration(seconds: 1), () async {
       await gFFI.serverModel.fetchID();
       final error = await bind.mainGetError();
@@ -707,7 +756,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
     bool isChattyMethod(String methodName) {
       switch (methodName) {
-        case kWindowBumpMouse: return true;
+        case kWindowBumpMouse:
+          return true;
       }
 
       return false;
@@ -716,7 +766,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     rustDeskWinManager.setMethodHandler((call, fromWindowId) async {
       if (!isChattyMethod(call.method)) {
         debugPrint(
-          "[Main] call ${call.method} with args ${call.arguments} from window $fromWindowId");
+            "[Main] call ${call.method} with args ${call.arguments} from window $fromWindowId");
       }
       if (call.method == kWindowMainWindowOnTop) {
         windowOnTop(null);
@@ -740,14 +790,14 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           isTcpTunneling: call.arguments['isTcpTunneling'],
           isRDP: call.arguments['isRDP'],
           password: call.arguments['password'],
+          lanEndpoint: call.arguments['lanEndpoint'],
           forceRelay: call.arguments['forceRelay'],
           connToken: call.arguments['connToken'],
           loginMethod: call.arguments['loginMethod'] ?? '',
         );
       } else if (call.method == kWindowBumpMouse) {
-        return RdPlatformChannel.instance.bumpMouse(
-          dx: call.arguments['dx'],
-          dy: call.arguments['dy']);
+        return RdPlatformChannel.instance
+            .bumpMouse(dx: call.arguments['dx'], dy: call.arguments['dy']);
       } else if (call.method == kWindowEventMoveTabToNewWindow) {
         final args = call.arguments.split(',');
         int? windowId;

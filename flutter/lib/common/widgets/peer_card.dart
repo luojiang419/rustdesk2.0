@@ -3,6 +3,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
+import 'device_input_dialog.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -59,20 +60,48 @@ class _PeerCardState extends State<_PeerCard>
         stateGlobal.isPortrait.isTrue ? _buildPortrait() : _buildLandscape());
   }
 
+  bool get _deviceCard =>
+      isDesktop &&
+      (widget.tab == PeerTabIndex.lan ||
+          widget.tab == PeerTabIndex.fav ||
+          widget.tab == PeerTabIndex.recent);
+
+  Future<void> _openDevice(Peer peer) async {
+    final endpoint = peer.lanEndpoint;
+    final password = await showDialog<String>(
+      context: context,
+      builder: (_) => DeviceInputDialog(
+        title: peer.deviceName,
+        detail: endpoint.isNotEmpty
+            ? "${translate('Direct IP Access')} · $endpoint"
+            : peer.lanIp.isEmpty
+                ? formatID(peer.id)
+                : peer.lanIp,
+        password: true,
+      ),
+    );
+    if (password != null && mounted) {
+      await connect(context, peer.id,
+          password: password, lanEndpoint: endpoint);
+    }
+  }
+
   Widget gestureDetector({required Widget child}) {
     final PeerTabModel peerTabModel = Provider.of(context);
     final peer = super.widget.peer;
     return GestureDetector(
         // Web card actions have their own semantics; preserve pointer double-clicks.
         excludeFromSemantics: isWebDesktop,
-        onDoubleTap: peerTabModel.multiSelectionMode
+        onDoubleTap: peerTabModel.multiSelectionMode || _deviceCard
             ? null
             : () => widget.connect(context, peer.id),
         onTap: () {
           if (peerTabModel.multiSelectionMode) {
             peerTabModel.select(peer);
           } else {
-            if (isMobile) {
+            if (_deviceCard) {
+              _openDevice(peer);
+            } else if (isMobile) {
               widget.connect(context, peer.id);
             } else {
               peerTabModel.select(peer);
@@ -135,9 +164,14 @@ class _PeerCardState extends State<_PeerCard>
   }
 
   makeChild(bool isPortrait, Peer peer) {
-    final name = hideUsernameOnCard == true
-        ? peer.hostname
-        : '${peer.username}${peer.username.isNotEmpty && peer.hostname.isNotEmpty ? '@' : ''}${peer.hostname}';
+    final name = _deviceCard
+        ? [
+            if (peer.lanIp.isNotEmpty) peer.lanIp,
+            translate(peer.online ? 'Online' : 'Offline')
+          ].join(' · ')
+        : hideUsernameOnCard == true
+            ? peer.hostname
+            : '${peer.username}${peer.username.isNotEmpty && peer.hostname.isNotEmpty ? '@' : ''}${peer.hostname}';
     final greyStyle = TextStyle(
         fontSize: 11,
         color: Theme.of(context).textTheme.titleLarge?.color?.withOpacity(0.6));
@@ -189,7 +223,11 @@ class _PeerCardState extends State<_PeerCard>
                         getOnline(isPortrait ? 4 : 8, peer.online),
                         Expanded(
                             child: Text(
-                          peer.alias.isEmpty ? formatID(peer.id) : peer.alias,
+                          _deviceCard
+                              ? peer.deviceName
+                              : peer.alias.isEmpty
+                                  ? formatID(peer.id)
+                                  : peer.alias,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.titleSmall,
                         )),
@@ -281,8 +319,89 @@ class _PeerCardState extends State<_PeerCard>
     );
   }
 
+  static Future<void> _favoriteWrite = Future.value();
+
+  void _toggleFavorite(String id) {
+    _favoriteWrite = _favoriteWrite.then((_) async {
+      final ids = (await bind.mainGetFav()).toList();
+      if (!ids.remove(id)) ids.add(id);
+      await bind.mainStoreFav(favs: ids);
+    }).catchError((Object error) => showToast(error.toString()));
+  }
+
+  Widget _deviceGridCard(Peer peer, Rx<BoxDecoration?> hover) {
+    final theme = Theme.of(context);
+    final online = peer.online;
+    final statusColor = online ? const Color(0xff198459) : theme.hintColor;
+    return Obx(() => Container(
+          padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+          foregroundDecoration: hover.value,
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surface,
+            borderRadius: BorderRadius.circular(_cardRadius),
+            border: Border.all(color: theme.dividerColor.withOpacity(.22)),
+          ),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                    color: MyTheme.accent.withOpacity(.12),
+                    borderRadius: BorderRadius.circular(9)),
+                child: const Padding(
+                    padding: EdgeInsets.all(8),
+                    child: Icon(Icons.desktop_windows_outlined,
+                        color: MyTheme.accent, size: 21)),
+              ),
+              const Spacer(),
+              if (!gFFI.peerTabModel.multiSelectionMode)
+                ListenableBuilder(
+                    listenable: gFFI.favoritePeersModel,
+                    builder: (_, __) {
+                      final saved = gFFI.favoritePeersModel.peers
+                          .any((p) => p.id == peer.id);
+                      return IconButton(
+                        tooltip: translate(saved
+                            ? 'Remove from Favorites'
+                            : 'Add to Favorites'),
+                        icon: Icon(
+                            saved
+                                ? Icons.star_rounded
+                                : Icons.star_outline_rounded,
+                            size: 21,
+                            color: saved
+                                ? const Color(0xffdf9c25)
+                                : theme.hintColor),
+                        onPressed: () => _toggleFavorite(peer.id),
+                      );
+                    }),
+              checkBoxOrActionMoreLandscape(peer, isTile: false),
+            ]),
+            const Spacer(),
+            Text(peer.deviceName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 5),
+            Row(children: [
+              Expanded(
+                  child: Text(
+                      peer.lanIp.isEmpty ? formatID(peer.id) : peer.lanIp,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall)),
+              Icon(Icons.circle, size: 7, color: statusColor),
+              const SizedBox(width: 4),
+              Text(translate(online ? 'Online' : 'Offline'),
+                  style: TextStyle(fontSize: 12, color: statusColor)),
+            ]),
+          ]),
+        ));
+  }
+
   Widget _buildPeerCard(
       BuildContext context, Peer peer, Rx<BoxDecoration?> deco) {
+    if (_deviceCard) return _deviceGridCard(peer, deco);
     hideUsernameOnCard ??=
         bind.mainGetBuildinOption(key: kHideUsernameOnCard) == 'Y';
     final name = hideUsernameOnCard == true
@@ -499,8 +618,7 @@ class _PeerCardState extends State<_PeerCard>
         final y = e.position.dy;
         _menuPos = RelativeRect.fromLTRB(x, y, x, y);
       },
-      onPointerUp: (_) => _showPeerMenu(peer.id),
-      child: build_more(context));
+      child: build_more(context, onTap: () => _showPeerMenu(peer.id)));
 
   Widget _actionMoreWeb(Peer peer) => Semantics(
       container: true,

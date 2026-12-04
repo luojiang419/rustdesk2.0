@@ -8,20 +8,43 @@ use hbb_common::{
     log,
     protobuf::Message as _,
     rendezvous_proto::*,
-    tokio::{
-        self,
-        sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender},
-    },
     ResultType,
 };
 
 use std::{
     collections::{HashMap, HashSet},
     net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket},
-    time::Instant,
+    sync::{mpsc, Mutex, RwLock},
+    time::{Duration, Instant},
 };
 
 type Message = RendezvousMessage;
+
+type LivePeers = HashMap<String, Option<SocketAddr>>;
+
+struct Reply {
+    peer: config::DiscoveryPeer,
+    endpoint: Option<SocketAddr>,
+}
+
+static DISCOVERY: Mutex<()> = Mutex::new(());
+lazy_static::lazy_static! {
+    static ref LIVE_PEERS: RwLock<LivePeers> = Default::default();
+}
+
+pub(super) fn live_peers() -> LivePeers {
+    LIVE_PEERS.read().unwrap().clone()
+}
+
+#[cfg(not(target_os = "ios"))]
+fn device_name() -> String {
+    let name = Config::get_option("lan-device-name");
+    if name.trim().is_empty() {
+        crate::platform::get_active_username()
+    } else {
+        name
+    }
+}
 
 #[cfg(not(target_os = "ios"))]
 pub(super) fn start_listening() -> ResultType<()> {
@@ -36,10 +59,8 @@ pub(super) fn start_listening() -> ResultType<()> {
                 match msg_in.union {
                     Some(rendezvous_message::Union::PeerDiscovery(p)) => {
                         if p.cmd == "ping"
-                            && config::option2bool(
-                                "enable-lan-discovery",
-                                &Config::get_option("enable-lan-discovery"),
-                            )
+                            && !Config::get_bool_option("stop-service")
+                            && Config::get_bool_option("enable-lan-discovery")
                         {
                             let id = Config::get_id();
                             if p.id == id {
@@ -57,7 +78,9 @@ pub(super) fn start_listening() -> ResultType<()> {
                                     mac: get_mac(&self_addr),
                                     id,
                                     hostname,
-                                    username: crate::platform::get_active_username(),
+                                    username: device_name(),
+                                    misc: crate::rendezvous_mediator::direct_listen_port()
+                                        .to_string(),
                                     platform: whoami::platform().to_string(),
                                     ..Default::default()
                                 };
@@ -73,14 +96,72 @@ pub(super) fn start_listening() -> ResultType<()> {
     }
 }
 
-#[tokio::main(flavor = "current_thread")]
-pub async fn discover() -> ResultType<()> {
-    let sockets = send_query()?;
-    let rx = spawn_wait_responses(sockets);
-    handle_received_peers(rx).await?;
-
-    log::info!("discover ping done");
+pub fn discover() -> ResultType<()> {
+    let Ok(_scan) = DISCOVERY.try_lock() else {
+        return Ok(());
+    };
+    let id = crate::ui_interface::get_id();
+    let sockets = send_query(&id)?;
+    let (found, online) = collect_peers(
+        spawn_wait_responses(sockets)
+            .into_iter()
+            .filter(|r| r.peer.id != id),
+    );
+    let mut cached = config::LanPeers::load();
+    if merge_scan(&mut cached.peers, found) {
+        config::LanPeers::store(&cached.peers);
+    }
+    *LIVE_PEERS.write().unwrap() = online;
+    #[cfg(feature = "flutter")]
+    crate::flutter_ffi::main_load_lan_peers();
     Ok(())
+}
+
+fn collect_peers(
+    responses: impl IntoIterator<Item = Reply>,
+) -> (HashMap<String, config::DiscoveryPeer>, LivePeers) {
+    let mut found = HashMap::<String, config::DiscoveryPeer>::new();
+    let mut online = LivePeers::new();
+    for Reply { peer, endpoint } in responses {
+        let route = online.entry(peer.id.clone()).or_default();
+        if let Some(addr) = endpoint {
+            *route = Some(route.map_or(addr, |old| old.min(addr)));
+        }
+        if let Some(existing) = found.get_mut(&peer.id) {
+            existing.ip_mac.extend(peer.ip_mac);
+        } else {
+            found.insert(peer.id.clone(), peer);
+        }
+    }
+
+    (found, online)
+}
+
+fn merge_scan(
+    cached: &mut Vec<config::DiscoveryPeer>,
+    mut found: HashMap<String, config::DiscoveryPeer>,
+) -> bool {
+    // Keep the last name and address for favorites and history after a peer leaves.
+    let mut seen = HashSet::new();
+    let before = cached.len();
+    cached.retain(|p| seen.insert(p.id.clone()));
+    let mut changed = before != cached.len();
+    for old in cached.iter_mut() {
+        if let Some(peer) = found.remove(&old.id) {
+            changed |= !old.online
+                || old.username != peer.username
+                || old.hostname != peer.hostname
+                || old.platform != peer.platform
+                || old.ip_mac != peer.ip_mac;
+            *old = peer;
+        } else {
+            changed |= old.online;
+            old.online = false;
+        }
+    }
+    changed |= !found.is_empty();
+    cached.extend(found.into_values());
+    changed
 }
 
 pub fn send_wol(id: String) {
@@ -185,27 +266,16 @@ fn create_broadcast_sockets() -> Vec<UdpSocket> {
     sockets
 }
 
-fn send_query() -> ResultType<Vec<UdpSocket>> {
+fn send_query(id: &str) -> ResultType<Vec<UdpSocket>> {
     let sockets = create_broadcast_sockets();
     if sockets.is_empty() {
         bail!("Found no bindable ipv4 addresses");
     }
 
     let mut msg_out = Message::new();
-    // We may not be able to get the mac address on mobile platforms.
-    // So we need to use the id to avoid discovering ourselves.
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    let id = crate::ui_interface::get_id();
-    // `crate::ui_interface::get_id()` will cause error:
-    // `get_id()` uses async code with `current_thread`, which is not allowed in this context.
-    //
-    // No need to get id for desktop platforms.
-    // We can use the mac address to identify the device.
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let id = "".to_owned();
     let peer = PeerDiscovery {
         cmd: "ping".to_owned(),
-        id,
+        id: id.to_owned(),
         ..Default::default()
     };
     msg_out.set_peer_discovery(peer);
@@ -218,135 +288,109 @@ fn send_query() -> ResultType<Vec<UdpSocket>> {
     Ok(sockets)
 }
 
-fn wait_response(
-    socket: UdpSocket,
-    timeout: Option<std::time::Duration>,
-    tx: UnboundedSender<config::DiscoveryPeer>,
-) -> ResultType<()> {
-    let mut last_recv_time = Instant::now();
+fn wait_response(socket: UdpSocket, tx: mpsc::Sender<Reply>) -> ResultType<()> {
+    let deadline = Instant::now() + Duration::from_secs(3);
 
-    let local_addr = socket.local_addr();
-    let try_get_ip_by_peer = match local_addr.as_ref() {
-        Err(..) => true,
-        Ok(addr) => addr.ip().is_unspecified(),
-    };
-    let mut mac: Option<String> = None;
-
-    socket.set_read_timeout(timeout)?;
-    loop {
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        socket.set_read_timeout(Some(remaining.max(Duration::from_millis(1))))?;
         let mut buf = [0; 2048];
-        if let Ok((len, addr)) = socket.recv_from(&mut buf) {
-            if let Ok(msg_in) = Message::parse_from_bytes(&buf[0..len]) {
-                match msg_in.union {
-                    Some(rendezvous_message::Union::PeerDiscovery(p)) => {
-                        last_recv_time = Instant::now();
-                        if p.cmd == "pong" {
-                            if !crate::common::is_valid_untrusted_peer_id(&p.id) {
-                                log::warn!(
-                                    "Ignoring LAN discovery response from {} with invalid peer id",
-                                    addr
-                                );
-                                continue;
-                            }
-
-                            let local_mac = if try_get_ip_by_peer {
-                                if let Some(self_addr) = get_ipaddr_by_peer(&addr) {
-                                    get_mac(&self_addr)
-                                } else {
-                                    "".to_owned()
-                                }
-                            } else {
-                                match mac.as_ref() {
-                                    Some(m) => m.clone(),
-                                    None => {
-                                        let m = if let Ok(local_addr) = local_addr {
-                                            get_mac(&local_addr.ip())
-                                        } else {
-                                            "".to_owned()
-                                        };
-                                        mac = Some(m.clone());
-                                        m
-                                    }
-                                }
-                            };
-
-                            if local_mac.is_empty() && p.mac.is_empty() || local_mac != p.mac {
-                                allow_err!(tx.send(config::DiscoveryPeer {
-                                    id: p.id.clone(),
-                                    ip_mac: HashMap::from([
-                                        (addr.ip().to_string(), p.mac.clone(),)
-                                    ]),
-                                    username: p.username.clone(),
-                                    hostname: p.hostname.clone(),
-                                    platform: p.platform.clone(),
-                                    online: true,
-                                }));
-                            }
-                        }
-                    }
-                    _ => {}
-                }
+        let (len, addr) = match socket.recv_from(&mut buf) {
+            Ok(packet) => packet,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                break
             }
+            Err(err) => return Err(err.into()),
+        };
+        let Ok(message) = Message::parse_from_bytes(&buf[..len]) else {
+            continue;
+        };
+        let Some(rendezvous_message::Union::PeerDiscovery(peer)) = message.union else {
+            continue;
+        };
+        if peer.cmd != "pong" {
+            continue;
         }
-        if last_recv_time.elapsed().as_millis() > 3_000 {
-            break;
+        if !crate::common::is_valid_untrusted_peer_id(&peer.id) {
+            log::warn!(
+                "Ignoring LAN discovery response from {} with invalid peer id",
+                addr
+            );
+            continue;
         }
+        let endpoint = peer
+            .misc
+            .parse::<u16>()
+            .ok()
+            .filter(|port| *port != 0)
+            .map(|port| SocketAddr::new(addr.ip(), port));
+        tx.send(Reply {
+            endpoint,
+            peer: config::DiscoveryPeer {
+                id: peer.id,
+                ip_mac: HashMap::from([(addr.ip().to_string(), peer.mac)]),
+                username: peer.username,
+                hostname: peer.hostname,
+                platform: peer.platform,
+                online: true,
+            },
+        })?;
     }
     Ok(())
 }
 
-fn spawn_wait_responses(sockets: Vec<UdpSocket>) -> UnboundedReceiver<config::DiscoveryPeer> {
-    let (tx, rx) = unbounded_channel::<_>();
+fn spawn_wait_responses(sockets: Vec<UdpSocket>) -> mpsc::Receiver<Reply> {
+    let (tx, rx) = mpsc::channel();
     for socket in sockets {
-        let tx_clone = tx.clone();
+        let tx = tx.clone();
         std::thread::spawn(move || {
-            allow_err!(wait_response(
-                socket,
-                Some(std::time::Duration::from_millis(10)),
-                tx_clone
-            ));
+            allow_err!(wait_response(socket, tx));
         });
     }
     rx
 }
 
-async fn handle_received_peers(mut rx: UnboundedReceiver<config::DiscoveryPeer>) -> ResultType<()> {
-    let mut peers = config::LanPeers::load().peers;
-    peers.iter_mut().for_each(|peer| {
-        peer.online = false;
-    });
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let mut response_set = HashSet::new();
-    let mut last_write_time: Option<Instant> = None;
-    loop {
-        tokio::select! {
-            data = rx.recv() => match data {
-                Some(mut peer) => {
-                    let in_response_set = !response_set.insert(peer.id.clone());
-                    if let Some(pos) = peers.iter().position(|x| x.is_same_peer(&peer) ) {
-                        let peer1 = peers.remove(pos);
-                        if in_response_set {
-                            peer.ip_mac.extend(peer1.ip_mac);
-                            peer.online = true;
-                        }
-                    }
-                    peers.insert(0, peer);
-                    if last_write_time.map(|t| t.elapsed().as_millis() > 300).unwrap_or(true)  {
-                        config::LanPeers::store(&peers);
-                        #[cfg(feature = "flutter")]
-                        crate::flutter_ffi::main_load_lan_peers();
-                        last_write_time = Some(Instant::now());
-                    }
-                }
-                None => {
-                    break
-                }
-            }
+    #[test]
+    fn udp_discovery_updates_one_card_and_keeps_last_address_offline() -> ResultType<()> {
+        let receiver = UdpSocket::bind("127.0.0.1:0")?;
+        let receiver_addr = receiver.local_addr()?;
+        let peer_socket = UdpSocket::bind("127.0.0.1:0")?;
+        let mut reply = Message::new();
+        reply.set_peer_discovery(PeerDiscovery {
+            cmd: "pong".into(),
+            id: "123456789".into(),
+            username: "Studio".into(),
+            misc: "2888".into(),
+            platform: "Windows".into(),
+            ..Default::default()
+        });
+        for _ in 0..2 {
+            peer_socket.send_to(&reply.write_to_bytes()?, receiver_addr)?;
         }
+        let old = config::DiscoveryPeer {
+            id: "123456789".into(),
+            username: "old user".into(),
+            ..Default::default()
+        };
+        let mut cached = vec![old.clone(), old];
+        let (found, online) = collect_peers(spawn_wait_responses(vec![receiver]));
+        assert_eq!(online["123456789"], Some("127.0.0.1:2888".parse()?));
+        assert!(merge_scan(&mut cached, found));
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0].username, "Studio");
+        assert!(cached[0].ip_mac.contains_key("127.0.0.1"));
+        assert!(merge_scan(&mut cached, HashMap::new()));
+        assert!(!cached[0].online);
+        assert!(cached[0].ip_mac.contains_key("127.0.0.1"));
+        assert!(!merge_scan(&mut cached, HashMap::new()));
+        Ok(())
     }
-
-    config::LanPeers::store(&peers);
-    #[cfg(feature = "flutter")]
-    crate::flutter_ffi::main_load_lan_peers();
-    Ok(())
 }

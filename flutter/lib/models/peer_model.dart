@@ -17,7 +17,22 @@ class Peer {
   bool forceAlwaysRelay = false;
   String rdpPort;
   String rdpUsername;
-  bool online = false;
+  bool _serverOnline = false;
+  bool? lanOnline;
+  String lanIp = '';
+  String lanEndpoint = '';
+  String lanName = '';
+
+  bool get online => lanOnline == true || _serverOnline;
+  set online(bool value) => _serverOnline = value;
+
+  String get deviceName {
+    for (final name in [alias, lanName, username, hostname]) {
+      if (name.isNotEmpty) return name;
+    }
+    return id;
+  }
+
   String loginName; //login username
   String device_group_name;
   String note;
@@ -45,7 +60,14 @@ class Peer {
         loginName = json['loginName'] ?? '',
         device_group_name = json['device_group_name'] ?? '',
         note = json['note'] is String ? json['note'] : '',
-        sameServer = json['same_server'];
+        sameServer = json['same_server'] {
+    if (json.containsKey('lanOnline')) {
+      lanOnline = json['lanOnline'] == 'true';
+      lanIp = json['ip'] ?? '';
+      lanName = username;
+      lanEndpoint = json['lanEndpoint'] ?? '';
+    }
+  }
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
@@ -162,7 +184,11 @@ class Peer {
         device_group_name: other.device_group_name,
         note: other.note,
         sameServer: other.sameServer);
-    peer.online = other.online;
+    peer._serverOnline = other._serverOnline;
+    peer.lanOnline = other.lanOnline;
+    peer.lanName = other.lanName;
+    peer.lanIp = other.lanIp;
+    peer.lanEndpoint = other.lanEndpoint;
     return peer;
   }
 }
@@ -174,6 +200,7 @@ typedef GetInitPeers = RxList<Peer> Function();
 class Peers extends ChangeNotifier {
   final String name;
   final String loadEvent;
+  final Peers? lanSource;
   List<Peer> peers = List.empty(growable: true);
   // Part of the peers that are not in the rest peers list.
   // When there're too many peers, we may want to load the front 100 peers first,
@@ -187,7 +214,9 @@ class Peers extends ChangeNotifier {
   Peers(
       {required this.name,
       required this.getInitPeers,
-      required this.loadEvent}) {
+      required this.loadEvent,
+      this.lanSource}) {
+    lanSource?.addListener(_onLanChanged);
     peers = getInitPeers?.call() ?? [];
     platformFFI.registerEventHandler(_cbQueryOnlines, name, (evt) async {
       _updateOnlineState(evt);
@@ -199,6 +228,7 @@ class Peers extends ChangeNotifier {
 
   @override
   void dispose() {
+    lanSource?.removeListener(_onLanChanged);
     platformFFI.unregisterEventHandler(_cbQueryOnlines, name);
     platformFFI.unregisterEventHandler(loadEvent, name);
     super.dispose();
@@ -221,7 +251,7 @@ class Peers extends ChangeNotifier {
     evt['onlines'].split(',').forEach((online) {
       for (var i = 0; i < peers.length; i++) {
         if (peers[i].id == online) {
-          if (!peers[i].online) {
+          if (!peers[i]._serverOnline) {
             changedCount += 1;
             peers[i].online = true;
           }
@@ -232,7 +262,7 @@ class Peers extends ChangeNotifier {
     evt['offlines'].split(',').forEach((offline) {
       for (var i = 0; i < peers.length; i++) {
         if (peers[i].id == offline) {
-          if (peers[i].online) {
+          if (peers[i]._serverOnline) {
             changedCount += 1;
             peers[i].online = false;
           }
@@ -263,14 +293,50 @@ class Peers extends ChangeNotifier {
       final state = onlineStates[peer.id];
       peer.online = state != null && state != false;
     }
+    _mergeLan();
     event = UpdateEvent.load;
     notifyListeners();
+  }
+
+  void _onLanChanged() {
+    if (_mergeLan()) {
+      event = UpdateEvent.online;
+      notifyListeners();
+    }
+  }
+
+  bool _mergeLan() {
+    final source = lanSource;
+    if (source == null) return false;
+    final byId = {for (final peer in source.peers) peer.id: peer};
+    final byEndpoint = {
+      for (final peer in source.peers)
+        if (peer.lanEndpoint.isNotEmpty) peer.lanEndpoint: peer
+    };
+    var changed = false;
+    for (final peer in peers) {
+      final lan = byId[peer.id] ?? byEndpoint[peer.id];
+      final endpoint = lan?.lanEndpoint ?? '';
+      final name = lan?.lanName ?? '';
+      final ip = lan?.lanIp ?? '';
+      if (peer.lanOnline != lan?.lanOnline ||
+          peer.lanName != name ||
+          peer.lanIp != ip ||
+          peer.lanEndpoint != endpoint) {
+        peer.lanOnline = lan?.lanOnline;
+        peer.lanName = name;
+        peer.lanIp = ip;
+        peer.lanEndpoint = endpoint;
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   Map<String, bool> _getOnlineStates() {
     var onlineStates = <String, bool>{};
     for (var peer in peers) {
-      onlineStates[peer.id] = peer.online;
+      onlineStates[peer.id] = peer._serverOnline;
     }
     return onlineStates;
   }

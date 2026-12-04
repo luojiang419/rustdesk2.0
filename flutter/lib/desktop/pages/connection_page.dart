@@ -309,16 +309,11 @@ class _ConnectionPageState extends State<ConnectionPage>
         Expanded(
             child: Column(
           children: [
-            Row(
-              children: [
-                Flexible(child: _buildRemoteIDTextField(context)),
-              ],
-            ).marginOnly(top: 22),
-            SizedBox(height: 12),
-            Divider().paddingOnly(right: 12),
+            _buildRemoteIDTextField(context),
+            const SizedBox(height: 20),
             Expanded(child: PeerTabPage()),
           ],
-        ).paddingOnly(left: 12.0)),
+        ).paddingOnly(left: 18, right: 14, top: 18)),
         if (!isOutgoingOnly) const Divider(height: 1),
         if (!isOutgoingOnly) OnlineStatusWidget()
       ],
@@ -377,15 +372,15 @@ class _ConnectionPageState extends State<ConnectionPage>
   /// Search for a peer.
   Widget _buildRemoteIDTextField(BuildContext context) {
     var w = Container(
-      width: 320 + 20 * 2,
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 22),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
           borderRadius: const BorderRadius.all(Radius.circular(13)),
           border: Border.all(color: Theme.of(context).colorScheme.background)),
       child: Ink(
         child: Column(
           children: [
-            getConnectionPageTitle(context, false).marginOnly(bottom: 15),
+            getConnectionPageTitle(context, false).marginOnly(bottom: 10),
             Row(
               children: [
                 Expanded(
@@ -546,119 +541,125 @@ class _ConnectionPageState extends State<ConnectionPage>
                     );
                   },
                 )),
-              ],
-            ),
-            Padding(
-              padding: const EdgeInsets.only(top: 13.0),
-              child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                SizedBox(
-                  height: 28.0,
-                  child: ElevatedButton(
-                    onPressed: () {
-                      onConnect();
-                    },
-                    child: Text(translate("Connect")),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  height: 28.0,
-                  width: 28.0,
-                  decoration: BoxDecoration(
-                    border: Border.all(color: Theme.of(context).dividerColor),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Center(
-                    child: StatefulBuilder(
-                      builder: (context, setState) {
-                        var offset = Offset(0, 0);
-                        return Obx(() => InkWell(
-                              child: _menuOpen.value
-                                  ? Transform.rotate(
-                                      angle: pi,
-                                      child: Icon(IconFont.more, size: 14),
-                                    )
-                                  : Icon(IconFont.more, size: 14),
-                              onTapDown: (e) {
-                                offset = e.globalPosition;
-                              },
-                              onTap: () async {
-                                _menuOpen.value = true;
-                                final x = offset.dx;
-                                final y = offset.dy;
-                                await mod_menu
-                                    .showMenu(
-                                  context: context,
-                                  position: RelativeRect.fromLTRB(x, y, x, y),
-                                  items: [
-                                    (
-                                      'Transfer file',
-                                      () => onConnect(isFileTransfer: true)
-                                    ),
-                                    (
-                                      'View camera',
-                                      () => onConnect(isViewCamera: true)
-                                    ),
-                                    (
-                                      '${translate('Terminal')} (beta)',
-                                      () => onConnect(isTerminal: true)
-                                    ),
-                                    // `connect` routes this through the
-                                    // desktop path only; the peer card gates
-                                    // it the same way.
-                                    if (isDesktop)
-                                      (
-                                        'TCP tunneling',
-                                        () => onConnect(isTcpTunneling: true)
-                                      ),
-                                  ]
-                                      .map<MenuEntryBase<String>>(
-                                          (e) => MenuEntryButton<String>(
-                                            childBuilder: (TextStyle? style) =>
-                                                Text(
-                                              translate(e.$1),
-                                              style: style,
-                                            ),
-                                            proc: () => e.$2(),
-                                            padding: EdgeInsets.symmetric(
-                                                horizontal:
-                                                    kDesktopMenuPadding.left),
-                                            dismissOnClicked: true,
-                                          ))
-                                      .followedBy([
-                                        MenuEntryDivider<String>(),
-                                        _requestApprovalMenu(context),
-                                      ])
-                                      .map((e) => e.build(
-                                          context,
-                                          const MenuConfig(
-                                              commonColor: CustomPopupMenuTheme
-                                                  .commonColor,
-                                              height:
-                                                  CustomPopupMenuTheme.height,
-                                              dividerHeight:
-                                                  CustomPopupMenuTheme
-                                                      .dividerHeight)))
-                                      .expand((i) => i)
-                                      .toList(),
-                                  elevation: 8,
-                                )
-                                    .then((_) {
-                                  _menuOpen.value = false;
-                                });
-                              },
-                            ));
-                      },
+                Padding(
+                  padding: const EdgeInsets.only(left: 8.0),
+                  child:
+                      Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                    SizedBox(
+                      height: 28.0,
+                      child: ElevatedButton(
+                        onPressed: () {
+                          onConnect();
+                        },
+                        child: Text(translate("Connect")),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    Container(
+                      height: 28.0,
+                      width: 28.0,
+                      decoration: BoxDecoration(
+                        border:
+                            Border.all(color: Theme.of(context).dividerColor),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Center(
+                        child: StatefulBuilder(
+                          builder: (context, setState) {
+                            var offset = Offset(0, 0);
+                            return Obx(() => InkWell(
+                                  child: _menuOpen.value
+                                      ? Transform.rotate(
+                                          angle: pi,
+                                          child: Icon(IconFont.more, size: 14),
+                                        )
+                                      : Icon(IconFont.more, size: 14),
+                                  onTapDown: (e) {
+                                    offset = e.globalPosition;
+                                  },
+                                  onTap: () async {
+                                    _menuOpen.value = true;
+                                    final x = offset.dx;
+                                    final y = offset.dy;
+                                    await mod_menu
+                                        .showMenu(
+                                      context: context,
+                                      position:
+                                          RelativeRect.fromLTRB(x, y, x, y),
+                                      items: [
+                                        (
+                                          'Transfer file',
+                                          () => onConnect(isFileTransfer: true)
+                                        ),
+                                        (
+                                          'View camera',
+                                          () => onConnect(isViewCamera: true)
+                                        ),
+                                        (
+                                          '${translate('Terminal')} (beta)',
+                                          () => onConnect(isTerminal: true)
+                                        ),
+                                        // `connect` routes this through the
+                                        // desktop path only; the peer card gates
+                                        // it the same way.
+                                        if (isDesktop)
+                                          (
+                                            'TCP tunneling',
+                                            () =>
+                                                onConnect(isTcpTunneling: true)
+                                          ),
+                                      ]
+                                          .map<MenuEntryBase<String>>(
+                                              (e) => MenuEntryButton<String>(
+                                                    childBuilder:
+                                                        (TextStyle? style) =>
+                                                            Text(
+                                                      translate(e.$1),
+                                                      style: style,
+                                                    ),
+                                                    proc: () => e.$2(),
+                                                    padding: EdgeInsets.symmetric(
+                                                        horizontal:
+                                                            kDesktopMenuPadding
+                                                                .left),
+                                                    dismissOnClicked: true,
+                                                  ))
+                                          .followedBy([
+                                            MenuEntryDivider<String>(),
+                                            _requestApprovalMenu(context),
+                                          ])
+                                          .map((e) => e.build(
+                                              context,
+                                              const MenuConfig(
+                                                  commonColor:
+                                                      CustomPopupMenuTheme
+                                                          .commonColor,
+                                                  height: CustomPopupMenuTheme
+                                                      .height,
+                                                  dividerHeight:
+                                                      CustomPopupMenuTheme
+                                                          .dividerHeight)))
+                                          .expand((i) => i)
+                                          .toList(),
+                                      elevation: 8,
+                                    )
+                                        .then((_) {
+                                      _menuOpen.value = false;
+                                    });
+                                  },
+                                ));
+                          },
+                        ),
+                      ),
+                    ),
+                  ]),
                 ),
-              ]),
+              ],
             ),
           ],
         ),
       ),
     );
-    return Container(
-        constraints: const BoxConstraints(maxWidth: 600), child: w);
+    return w;
   }
 }

@@ -882,12 +882,17 @@ pub fn peer_exists(id: &str) -> bool {
 
 #[inline]
 pub fn get_lan_peers() -> Vec<HashMap<&'static str, String>> {
+    let online = crate::lan::live_peers();
     config::LanPeers::load()
         .peers
         .iter()
         .map(|peer| {
+            let endpoint = online.get(&peer.id).copied().flatten();
             HashMap::<&str, String>::from_iter([
                 ("id", peer.id.clone()),
+                ("ip", endpoint.map(|addr| addr.ip().to_string()).or_else(|| peer.ip_mac.keys().min().cloned()).unwrap_or_default()),
+                ("lanEndpoint", endpoint.map(|addr| addr.to_string()).unwrap_or_default()),
+                ("lanOnline", online.contains_key(&peer.id).to_string()),
                 ("username", peer.username.clone()),
                 ("hostname", peer.hostname.clone()),
                 ("platform", peer.platform.clone()),

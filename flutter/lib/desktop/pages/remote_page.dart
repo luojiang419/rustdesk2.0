@@ -41,6 +41,7 @@ class RemotePage extends StatefulWidget {
     this.sessionId,
     this.tabWindowId,
     this.password,
+    this.lanEndpoint,
     this.loginMethod = '',
     this.display,
     this.displays,
@@ -58,6 +59,7 @@ class RemotePage extends StatefulWidget {
   final int? display;
   final List<int>? displays;
   final String? password;
+  final String? lanEndpoint;
   final String loginMethod;
   final ToolbarState toolbarState;
   final String? switchUuid;
@@ -182,6 +184,7 @@ class _RemotePageState extends State<RemotePage>
     _ffi.start(
       widget.id,
       password: widget.password,
+      lanEndpoint: widget.lanEndpoint,
       loginMethod: widget.loginMethod,
       isSharedPassword: widget.isSharedPassword,
       switchUuid: widget.switchUuid,

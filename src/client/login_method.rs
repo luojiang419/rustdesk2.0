@@ -57,6 +57,51 @@ mod tests {
             .to_vec()
     }
 
+    #[tokio::test]
+    async fn lan_card_connects_to_advertised_port_with_original_id_and_password(
+    ) -> hbb_common::ResultType<()> {
+        use hbb_common::sha2::{Digest, Sha256};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let endpoint = listener.local_addr()?;
+        let session = Session::<FlutterHandler>::default();
+        {
+            let mut lc = session.lc.write().unwrap();
+            lc.id = "123456789".into();
+            lc.lan_endpoint = Some(endpoint);
+        }
+        let ((mut stream, direct, _, _, _), _) =
+            client::Client::start("123456789", "", "", ConnType::DEFAULT_CONN, session.clone())
+                .await?;
+        assert!(direct);
+        let (socket, _) = listener.accept().await?;
+        let mut remote = Stream::Tcp(FramedStream::from(socket, endpoint));
+        let hash = Hash {
+            salt: "salt".into(),
+            challenge: "challenge".into(),
+            ..Default::default()
+        };
+        let code = " test code ";
+        assert!(
+            client::handle_hash(
+                session.lc.clone(),
+                code,
+                hash,
+                &session,
+                &mut Default::default(),
+                &mut stream
+            )
+            .await
+        );
+        let bytes = remote.next_timeout(3000).await.unwrap()?;
+        let request = Message::parse_from_bytes(&bytes)?;
+        let login = request.login_request();
+        assert_eq!(login.username, "123456789");
+        let salted = Sha256::digest([code.as_bytes(), b"salt"].concat());
+        let expected = Sha256::digest([salted.as_slice(), b"challenge"].concat());
+        assert_eq!(login.password.as_ref(), expected.as_slice());
+        Ok(())
+    }
+
     #[test]
     fn session_creation_initializes_login_method() {
         let remote_id = hbb_common::config::LocalConfig::get_remote_id();
