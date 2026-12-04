@@ -28,14 +28,9 @@ use cidr_utils::cidr::IpCidr;
 #[cfg(target_os = "android")]
 use hbb_common::protobuf::EnumOrUnknown;
 use hbb_common::{
-    config::{
-        self, decode_permanent_password_h1_from_storage, decode_preset_password_h1_from_storage,
-        local_permanent_password_storage_is_usable_for_auth,
-        preset_permanent_password_storage_is_usable_for_auth, Config,
-    },
+    config::{self, Config},
     futures::{SinkExt, StreamExt},
     get_time, get_version_number,
-    password_security::{self as password, ApproveMode},
     sha2::{Digest, Sha256},
     sleep, timeout,
     tokio::{
@@ -760,17 +755,6 @@ impl Connection {
                 }
                 Some(data) = rx_from_cm.recv() => {
                     match data {
-                        ipc::Data::Authorize => {
-                            conn.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::Click);
-                            conn.trusted_device = None;
-                            conn.require_2fa.take();
-                            if !conn.send_logon_response_and_keep_alive().await {
-                                break;
-                            }
-                            if conn.port_forward_socket.is_some() {
-                                break;
-                            }
-                        }
                         ipc::Data::Close => {
                             conn.chat_unanswered = false; // seen
                             conn.file_transferred = false; //seen
@@ -1942,13 +1926,6 @@ impl Connection {
         self.lr.trusted_device_v2_token.clear();
         self.authorized = true;
         self.unauthorized_id = None;
-        // One-time means gone once it has let a peer in, not once that peer
-        // leaves. This session's later logins come in on the password the
-        // session remembers, so they are not affected.
-        allow_err!(tokio::task::spawn_blocking(
-            crate::connection_password::update_temporary_password
-        )
-        .await);
         // Releases the budget `check_id_whitelist` charges against this address: only a peer
         // that got this far proved more than a self-reported id.
         self.clear_id_whitelist_failures();
@@ -2580,150 +2557,22 @@ impl Connection {
         self.input_key(key_event, true);
     }
 
-    fn verify_h1(&self, h1: &[u8]) -> bool {
-        let mut hasher2 = Sha256::new();
-        hasher2.update(h1);
-        hasher2.update(self.hash.challenge.as_bytes());
-        // A normal `==` on slices may short-circuit on the first mismatch, which can leak how many leading
-        // bytes matched via timing. In typical remote scenarios this is difficult to exploit due to network
-        // jitter, changing challenges, and login attempt throttling, but a constant-time comparison here is
-        // low-cost defensive programming.
-        constant_time_eq(&hasher2.finalize()[..], &self.lr.password[..])
+    fn matches_remote_code(&self, code: &str) -> bool {
+        matches_remote_code(code, &self.hash.salt, &self.hash.challenge, &self.lr.password)
     }
 
-    fn validate_password_plain(&self, password: &str) -> bool {
-        if password.is_empty() {
+    fn validate_remote_code(&mut self) -> bool {
+        let code = crate::connection_password::temporary_password();
+        if !self.matches_remote_code(&code) {
             return false;
         }
-
-        let mut hasher = Sha256::new();
-        hasher.update(password.as_bytes());
-        hasher.update(self.hash.salt.as_bytes());
-        let h1_plain = hasher.finalize();
-        self.verify_h1(&h1_plain[..])
-    }
-
-    fn validate_password_storage(&self, storage: &str) -> bool {
-        if storage.is_empty() {
-            return false;
-        }
-
-        // Use strict decode success to detect hashed storage.
-        // If decode fails, treat as legacy plaintext storage for compatibility.
-        if let Some(h1) = decode_permanent_password_h1_from_storage(storage) {
-            return self.verify_h1(&h1[..]);
-        }
-
-        // Legacy plaintext storage path.
-        self.validate_password_plain(storage)
-    }
-
-    fn validate_preset_password_storage(&self, storage: &str, salt: &str) -> bool {
-        if salt.is_empty() {
-            return self.validate_password_plain(storage);
-        }
-        let Some(h1) = decode_preset_password_h1_from_storage(storage) else {
-            return false;
-        };
-        self.verify_h1(&h1[..])
-    }
-
-    // This is coarse brute-force protection for the current temporary password value.
-    // We only care whether the active temporary password itself was presented correctly,
-    // not whether later authorization steps succeed. A successful temporary-password
-    // match clears this state immediately, and the counter also resets whenever the
-    // temporary password changes or is rotated.
-    fn check_update_temporary_password(ip: &str, temporary_password_success: bool) {
-        const MAX_CONSECUTIVE_FAILURES: i32 = 10;
-        #[derive(Default)]
-        struct State {
-            password: String,
-            failures: i32,
-        }
-        lazy_static::lazy_static! {
-            static ref TEMPORARY_PASSWORD_FAILURES: Mutex<State> =
-                Mutex::new(State::default());
-        }
-
-        if !password::temporary_enabled() {
-            return;
-        }
-
-        let mut state = TEMPORARY_PASSWORD_FAILURES.lock().unwrap();
-        let current_password = crate::connection_password::temporary_password();
-        if current_password.is_empty() {
-            return;
-        }
-        if state.password != current_password {
-            state.password = current_password;
-            state.failures = 0;
-        }
-
-        if temporary_password_success {
-            state.failures = 0;
-            return;
-        }
-        state.failures += 1;
-
-        if state.failures < MAX_CONSECUTIVE_FAILURES {
-            return;
-        }
-
-        crate::connection_password::update_temporary_password();
-        let new_password = crate::connection_password::temporary_password();
-        log::warn!(
-            "Temporary password rotated after too many consecutive wrong attempts: failures={}, ip={}",
-            state.failures,
-            ip,
+        self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::TemporaryPassword);
+        raii::AuthedConnID::update_or_insert_session(
+            self.session_key(),
+            Some(code),
+            Some(false),
         );
-        state.password = new_password;
-        state.failures = 0;
-    }
-
-    fn validate_password(&mut self, allow_permanent_password: bool) -> bool {
-        if password::temporary_enabled() {
-            let password = crate::connection_password::temporary_password();
-            if self.validate_password_plain(&password) {
-                self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::TemporaryPassword);
-                raii::AuthedConnID::update_or_insert_session(
-                    self.session_key(),
-                    Some(password),
-                    Some(false),
-                );
-                Self::check_update_temporary_password(&self.ip, true);
-                return true;
-            }
-        }
-        if password::permanent_enabled() || allow_permanent_password {
-            let print_fallback = || {
-                if allow_permanent_password && !password::permanent_enabled() {
-                    log::info!("Permanent password accepted via logon-screen fallback");
-                }
-            };
-            // Strictly check storage usability before auth so malformed encrypted/hash storage
-            // cannot fall back to being accepted as legacy plaintext.
-            let (local_storage, local_salt) =
-                Config::get_local_permanent_password_storage_and_salt();
-            if !local_storage.is_empty() {
-                if local_permanent_password_storage_is_usable_for_auth(&local_storage, &local_salt)
-                    && self.validate_password_storage(&local_storage)
-                {
-                    self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::PermanentPassword);
-                    print_fallback();
-                    return true;
-                }
-            } else {
-                let (hard, salt) = Config::get_preset_password_storage_and_salt();
-                if preset_permanent_password_storage_is_usable_for_auth(&hard, &salt)
-                    && self.validate_preset_password_storage(&hard, &salt)
-                {
-                    self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::PermanentPassword);
-                    print_fallback();
-                    return true;
-                }
-            }
-        }
-        false
+        true
     }
 
     fn is_recent_session(&mut self, tfa: bool) -> bool {
@@ -2739,8 +2588,9 @@ impl Connection {
         // last_recv_time is a mutex variable shared with connection, can be updated lively.
         if let Some(session) = session {
             if !self.lr.password.is_empty()
+                && session.random_password == crate::connection_password::temporary_password()
                 && (tfa && session.tfa
-                    || !tfa && self.validate_password_plain(&session.random_password))
+                    || !tfa && self.matches_remote_code(&session.random_password))
             {
                 if tfa {
                     self.set_conn_audit_two_factor(ConnAuditTwoFactor::Totp);
@@ -3078,49 +2928,7 @@ impl Connection {
                 self.try_start_cm_ipc();
             }
 
-            // https://github.com/rustdesk/rustdesk-server-pro/discussions/646
-            // `is_logon` is used to check login with `OPTION_ALLOW_LOGON_SCREEN_PASSWORD` == "Y".
-            // `is_logon_ui()` is a fallback for logon UI detection on Windows.
-            #[cfg(target_os = "windows")]
-            let is_logon = || {
-                crate::platform::is_prelogin() || crate::platform::is_locked() || {
-                    match crate::platform::is_logon_ui() {
-                        Ok(result) => result,
-                        Err(e) => {
-                            log::error!("Failed to detect logon UI: {:?}", e);
-                            false
-                        }
-                    }
-                }
-            };
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
-            let is_logon = || crate::platform::is_prelogin() || crate::platform::is_locked();
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            let is_logon = || crate::platform::is_prelogin();
-
-            let allow_logon_screen_password =
-                crate::get_builtin_option(keys::OPTION_ALLOW_LOGON_SCREEN_PASSWORD) == "Y"
-                    && is_logon();
-
-            if (password::approve_mode() == ApproveMode::Click && !allow_logon_screen_password)
-                || password::approve_mode() == ApproveMode::Both && !password::has_valid_password()
-            {
-                #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                if should_use_terminal_os_login_scope(self.terminal, &lr.os_login.username) {
-                    if let Some(keep_alive) = self.prepare_terminal_login_for_authorization().await
-                    {
-                        return keep_alive;
-                    }
-                }
-                self.try_start_cm(lr.my_id, lr.my_name, false);
-                if hbb_common::get_version_number(&lr.version)
-                    >= hbb_common::get_version_number("1.2.0")
-                {
-                    self.send_login_error(crate::client::LOGIN_MSG_NO_PASSWORD_ACCESS)
-                        .await;
-                }
-                return true;
-            } else if self.is_recent_session(false) {
+            if self.is_recent_session(false) {
                 if !self.send_logon_response_and_keep_alive().await {
                     return false;
                 }
@@ -3139,13 +2947,8 @@ impl Connection {
                 if !res {
                     return true;
                 }
-                if !self.validate_password(allow_logon_screen_password) {
+                if !self.validate_remote_code() {
                     self.update_failure_with_scope(failure, false, 0, FailureScope::Default);
-                    let ip = self.ip.clone();
-                    allow_err!(tokio::task::spawn_blocking(move || {
-                        Self::check_update_temporary_password(&ip, false);
-                    })
-                    .await);
                     self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_WRONG)
                         .await;
                     self.try_start_cm(lr.my_id, lr.my_name, false);
@@ -7373,6 +7176,19 @@ fn ip_whitelist_entries(option: &str) -> Vec<String> {
         .collect()
 }
 
+fn matches_remote_code(code: &str, salt: &str, challenge: &str, proof: &[u8]) -> bool {
+    if code.is_empty() {
+        return false;
+    }
+    let mut password_hash = Sha256::new();
+    password_hash.update(code.as_bytes());
+    password_hash.update(salt.as_bytes());
+    let mut response = Sha256::new();
+    response.update(password_hash.finalize());
+    response.update(challenge.as_bytes());
+    constant_time_eq(&response.finalize(), proof)
+}
+
 #[cfg(test)]
 mod test {
     #[allow(unused)]
@@ -7381,6 +7197,22 @@ mod test {
     // The registry is process-global and the harness runs tests in parallel threads, so every
     // test that admits connections holds this first; a poisoned lock is still a lock.
     static UNAUTHORIZED_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn remote_code_auth_uses_only_the_current_verbatim_code() {
+        let (salt, challenge) = ("salt", "challenge");
+        let code = " 远程码  ";
+        let old_code = "previous password";
+        let prove = |value: &str| {
+            let h1 = Sha256::digest(format!("{value}{salt}"));
+            Sha256::digest([h1.as_slice(), challenge.as_bytes()].concat())
+        };
+
+        assert!(matches_remote_code(code, salt, challenge, &prove(code)));
+        assert!(!matches_remote_code(code, salt, challenge, &prove(code.trim())));
+        assert!(!matches_remote_code(code, salt, challenge, &prove(old_code)));
+        assert!(!matches_remote_code("", salt, challenge, &prove("")));
+    }
 
     fn unauthorized_count() -> usize {
         UNAUTHORIZED_CONNS.lock().unwrap().len()

@@ -21,10 +21,6 @@ import 'model.dart';
 
 const kLoginDialogTag = "LOGIN";
 
-const kUseTemporaryPassword = "use-temporary-password";
-const kUsePermanentPassword = "use-permanent-password";
-const kUseBothPasswords = "use-both-passwords";
-
 class ServerModel with ChangeNotifier {
   bool _isStart = false; // Android MainService status
   bool _mediaOk = false;
@@ -35,16 +31,12 @@ class ServerModel with ChangeNotifier {
   bool _showElevation = false;
   bool hideCm = false;
   int _connectStatus = 0; // Rendezvous Server status
-  String _verificationMethod = "";
-  String _temporaryPasswordLength = "";
-  bool _allowNumericOneTimePassword = false;
-  String _approveMode = "";
   int _zeroClientLengthCounter = 0;
 
   late String _emptyIdShow;
   late final IDTextEditingController _serverId;
-  final _serverPasswd =
-      TextEditingController(text: translate("Generating ..."));
+  String _remoteCode = "";
+  int _remoteCodeRevision = 0;
 
   final tabController = DesktopTabController(tabType: DesktopTabType.cm);
 
@@ -70,61 +62,9 @@ class ServerModel with ChangeNotifier {
 
   int get connectStatus => _connectStatus;
 
-  String get verificationMethod {
-    final index = [
-      kUseTemporaryPassword,
-      kUsePermanentPassword,
-      kUseBothPasswords
-    ].indexOf(_verificationMethod);
-    if (index < 0) {
-      return kUseBothPasswords;
-    }
-    return _verificationMethod;
-  }
-
-  String get approveMode => _approveMode;
-
-  setVerificationMethod(String method) async {
-    await bind.mainSetOption(key: kOptionVerificationMethod, value: method);
-    /*
-    if (method != kUsePermanentPassword) {
-      await bind.mainSetOption(
-          key: 'allow-hide-cm', value: bool2option('allow-hide-cm', false));
-    }
-    */
-  }
-
-  String get temporaryPasswordLength {
-    final lengthIndex = ["6", "8", "10"].indexOf(_temporaryPasswordLength);
-    if (lengthIndex < 0) {
-      return "6";
-    }
-    return _temporaryPasswordLength;
-  }
-
-  setTemporaryPasswordLength(String length) async {
-    await bind.mainSetOption(key: "temporary-password-length", value: length);
-  }
-
-  setApproveMode(String mode) async {
-    await bind.mainSetOption(key: kOptionApproveMode, value: mode);
-    /*
-    if (mode != 'password') {
-      await bind.mainSetOption(
-          key: 'allow-hide-cm', value: bool2option('allow-hide-cm', false));
-    }
-    */
-  }
-
-  bool get allowNumericOneTimePassword => _allowNumericOneTimePassword;
-  switchAllowNumericOneTimePassword() async {
-    await mainSetBoolOption(
-        kOptionAllowNumericOneTimePassword, !_allowNumericOneTimePassword);
-  }
-
   TextEditingController get serverId => _serverId;
 
-  TextEditingController get serverPasswd => _serverPasswd;
+  String get remoteCode => _remoteCode;
 
   List<Client> get clients => _clients;
 
@@ -135,19 +75,6 @@ class ServerModel with ChangeNotifier {
   ServerModel(this.parent) {
     _emptyIdShow = translate("Generating ...");
     _serverId = IDTextEditingController(text: _emptyIdShow);
-
-    /*
-    // initital _hideCm at startup
-    final verificationMethod =
-        bind.mainGetOptionSync(key: kOptionVerificationMethod);
-    final approveMode = bind.mainGetOptionSync(key: kOptionApproveMode);
-    _hideCm = option2bool(
-        'allow-hide-cm', bind.mainGetOptionSync(key: 'allow-hide-cm'));
-    if (!(approveMode == 'password' &&
-        verificationMethod == kUsePermanentPassword)) {
-      _hideCm = false;
-    }
-    */
 
     timerCallback() async {
       final connectionStatus =
@@ -177,7 +104,7 @@ class ServerModel with ChangeNotifier {
         }
       }
 
-      updatePasswordModel();
+      await updatePasswordModel();
     }
 
     if (!isTest) {
@@ -224,74 +151,27 @@ class ServerModel with ChangeNotifier {
     notifyListeners();
   }
 
-  updatePasswordModel() async {
-    var update = false;
-    final temporaryPassword = await bind.mainGetTemporaryPassword();
-    final verificationMethod =
-        await bind.mainGetOption(key: kOptionVerificationMethod);
-    final temporaryPasswordLength =
-        await bind.mainGetOption(key: "temporary-password-length");
-    final approveMode = await bind.mainGetOption(key: kOptionApproveMode);
-    final numericOneTimePassword =
-        await mainGetBoolOption(kOptionAllowNumericOneTimePassword);
-    /*
-    var hideCm = option2bool(
-        'allow-hide-cm', await bind.mainGetOption(key: 'allow-hide-cm'));
-    if (!(approveMode == 'password' &&
-        verificationMethod == kUsePermanentPassword)) {
-      hideCm = false;
+  Future<void> updatePasswordModel() async {
+    final revision = _remoteCodeRevision;
+    final code = await bind.mainGetTemporaryPassword();
+    if (revision == _remoteCodeRevision && code.isNotEmpty) {
+      _updateRemoteCode(code);
     }
-    */
-    if (_approveMode != approveMode) {
-      _approveMode = approveMode;
-      update = true;
-    }
-    var stopped = await mainGetBoolOption(kOptionStopService);
-    final oldPwdText = _serverPasswd.text;
-    if (stopped ||
-        verificationMethod == kUsePermanentPassword ||
-        _approveMode == 'click') {
-      _serverPasswd.text = '-';
-    } else {
-      if (_serverPasswd.text != temporaryPassword &&
-          temporaryPassword.isNotEmpty) {
-        _serverPasswd.text = temporaryPassword;
-      }
-    }
-    if (oldPwdText != _serverPasswd.text) {
-      update = true;
-    }
-    if (_verificationMethod != verificationMethod) {
-      _verificationMethod = verificationMethod;
-      update = true;
-    }
-    if (_temporaryPasswordLength != temporaryPasswordLength) {
-      if (_temporaryPasswordLength.isNotEmpty) {
-        bind.mainUpdateTemporaryPassword();
-      }
-      _temporaryPasswordLength = temporaryPasswordLength;
-      update = true;
-    }
-    if (_allowNumericOneTimePassword != numericOneTimePassword) {
-      _allowNumericOneTimePassword = numericOneTimePassword;
-      update = true;
-    }
-    /*
-    if (_hideCm != hideCm) {
-      _hideCm = hideCm;
-      if (desktopType == DesktopType.cm) {
-        if (hideCm) {
-          await hideCmWindow();
-        } else {
-          await showCmWindow();
-        }
-      }
-      update = true;
-    }
-    */
-    if (update) {
-      notifyListeners();
-    }
+  }
+
+  Future<String> saveRemoteCode(String code) async {
+    await bind.mainSetOption(key: 'remote-code', value: code);
+    final saved = code.isEmpty ? await bind.mainGetTemporaryPassword() : code;
+    if (saved.isEmpty) throw StateError('Failed to read the saved remote code');
+    _remoteCodeRevision++;
+    _updateRemoteCode(saved);
+    return saved;
+  }
+
+  void _updateRemoteCode(String code) {
+    if (_remoteCode == code) return;
+    _remoteCode = code;
+    notifyListeners();
   }
 
   toggleAudio() async {
@@ -609,10 +489,9 @@ class ServerModel with ChangeNotifier {
               : client.isTerminal
                   ? "Terminal"
                   : "Share screen",
-      'Do you accept?',
+      'Waiting for remote code',
       'android_new_connection_tip',
       () => sendLoginResponse(client, false),
-      () => sendLoginResponse(client, true),
     );
   }
 
@@ -633,7 +512,7 @@ class ServerModel with ChangeNotifier {
   }
 
   showClientDialog(Client client, String title, String contentTitle,
-      String content, VoidCallback onCancel, VoidCallback onSubmit) {
+      String content, VoidCallback onCancel, [VoidCallback? onSubmit]) {
     parent.target?.dialogManager.show((setState, close, context) {
       cancel() {
         onCancel();
@@ -641,7 +520,7 @@ class ServerModel with ChangeNotifier {
       }
 
       submit() {
-        onSubmit();
+        onSubmit?.call();
         close();
       }
 
@@ -666,10 +545,10 @@ class ServerModel with ChangeNotifier {
         ),
         actions: [
           dialogButton("Dismiss", onPressed: cancel, isOutline: true),
-          if (approveMode != 'password')
+          if (onSubmit != null)
             dialogButton("Accept", onPressed: submit),
         ],
-        onSubmit: submit,
+        onSubmit: onSubmit == null ? null : submit,
         onCancel: cancel,
       );
     }, tag: getLoginDialogTag(client.id));

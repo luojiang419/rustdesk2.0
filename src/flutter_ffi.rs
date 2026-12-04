@@ -1024,6 +1024,9 @@ pub fn main_get_error() -> String {
 }
 
 pub fn main_set_option(key: String, value: String) -> hbb_common::anyhow::Result<()> {
+    if key == crate::connection_password::OPTION_REMOTE_CODE {
+        return crate::ui_interface::set_remote_code(value);
+    }
     if key == "2fa"
         || key == keys::OPTION_ENABLE_TRUSTED_DEVICES
         || key == keys::OPTION_TRUSTED_DEVICE_EXPIRATION

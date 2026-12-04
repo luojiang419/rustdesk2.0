@@ -660,6 +660,20 @@ pub fn update_temporary_password() {
     allow_err!(ipc::update_temporary_password());
 }
 
+pub fn set_remote_code(value: String) -> hbb_common::ResultType<()> {
+    if config::is_disable_settings() {
+        hbb_common::bail!("Settings are disabled");
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    connection_password::set_remote_code(value)?;
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let saved = ipc::set_remote_code(value)?;
+        *TEMPORARY_PASSWD.lock().unwrap() = saved;
+    }
+    Ok(())
+}
+
 #[inline]
 pub fn is_permanent_password_set() -> bool {
     #[cfg(any(target_os = "android", target_os = "ios"))]

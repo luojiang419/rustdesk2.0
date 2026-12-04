@@ -445,13 +445,9 @@ pub fn core_main() -> Option<CoreMainAction> {
                 println!("Settings are disabled!");
                 return None;
             }
-            if config::Config::is_disable_change_permanent_password() {
-                println!("Changing permanent password is disabled!");
-                return None;
-            }
             if args.len() == 2 {
                 if crate::platform::is_installed() && is_root() {
-                    if let Err(err) = crate::ipc::set_permanent_password(args[1].to_owned()) {
+                    if let Err(err) = crate::ui_interface::set_remote_code(args[1].to_owned()) {
                         println!("{err}");
                     } else {
                         println!("Done!");

@@ -9,6 +9,7 @@ use serde_derive::{Deserialize, Serialize};
 use std::{io::ErrorKind, path::Path, sync::RwLock};
 
 pub(crate) const FILE_NAME: &str = "temporary-password.toml";
+pub(crate) const OPTION_REMOTE_CODE: &str = "remote-code";
 
 #[derive(Serialize, Deserialize)]
 struct StoredPassword {
@@ -74,10 +75,20 @@ pub fn load_temporary_password() {
 }
 
 pub fn update_temporary_password() {
+    if let Err(error) = set_remote_code(String::new()) {
+        log::error!("Failed to refresh the remote code: {error}");
+    }
+}
+
+pub fn set_remote_code(mut value: String) -> ResultType<String> {
+    if value.is_empty() {
+        password_security::update_temporary_password();
+        value = password_security::temporary_password();
+    }
     let mut password = PASSWORD.write().unwrap();
-    password_security::update_temporary_password();
-    *password = password_security::temporary_password();
-    save_password(&Config::path(FILE_NAME), &password);
+    save(&Config::path(FILE_NAME), &value)?;
+    *password = value;
+    Ok(password.clone())
 }
 
 #[cfg(test)]
@@ -90,7 +101,7 @@ mod tests {
         let path = dir.join(FILE_NAME);
         let initial = load_or_generate(&path);
         let reloaded = load(&path);
-        let rotated = "test-only-rotated-code";
+        let rotated = "  自定义远程码  ";
         save(&path, rotated)?;
         let after_rotation = load_or_generate(&path);
         let raw = std::fs::read_to_string(&path)?;

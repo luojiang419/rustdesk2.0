@@ -1034,6 +1034,28 @@ async fn handle(data: Data, stream: &mut Connection) {
                         Config::set_key_confirmed(false);
                         Config::set_id(&value);
                     }
+                } else if name == crate::connection_password::OPTION_REMOTE_CODE {
+                    let saved = if config::is_disable_settings() {
+                        None
+                    } else {
+                        match tokio::task::spawn_blocking(move || {
+                            crate::connection_password::set_remote_code(value)
+                        })
+                        .await
+                        {
+                            Ok(Ok(code)) => Some(code),
+                            Ok(Err(error)) => {
+                                log::error!("Failed to save the remote code: {error}");
+                                None
+                            }
+                            Err(error) => {
+                                log::error!("Failed to save the remote code: {error}");
+                                None
+                            }
+                        }
+                    };
+                    updated = saved.is_some();
+                    allow_err!(stream.send(&Data::Config((name.clone(), saved))).await);
                 } else if name == "temporary-password" {
                     if let Err(error) = tokio::task::spawn_blocking(
                         crate::connection_password::update_temporary_password,
@@ -1814,6 +1836,20 @@ pub async fn set_config(name: &str, value: String) -> ResultType<()> {
 
 pub fn update_temporary_password() -> ResultType<()> {
     set_config("temporary-password", "".to_owned())
+}
+
+#[tokio::main(flavor = "current_thread")]
+pub async fn set_remote_code(value: String) -> ResultType<String> {
+    use crate::connection_password::OPTION_REMOTE_CODE;
+
+    let mut connection = connect(1000, "").await?;
+    connection.send_config(OPTION_REMOTE_CODE, value).await?;
+    if let Some(Data::Config((name, Some(code)))) = connection.next_timeout(1000).await? {
+        if name == OPTION_REMOTE_CODE {
+            return Ok(code);
+        }
+    }
+    bail!("The host did not save the remote code")
 }
 
 fn apply_permanent_password_storage_and_salt_payload(payload: Option<&str>) -> ResultType<()> {
