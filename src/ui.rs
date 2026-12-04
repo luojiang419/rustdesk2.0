@@ -208,8 +208,8 @@ impl UI {
         temporary_password()
     }
 
-    fn update_temporary_password(&self) {
-        update_temporary_password()
+    fn save_remote_code(&self, value: String) -> bool {
+        set_remote_code(value).is_ok()
     }
 
     fn set_permanent_password(&self, password: String) {
@@ -734,7 +734,7 @@ impl sciter::EventHandler for UI {
         fn is_disable_ab();
         fn get_id();
         fn temporary_password();
-        fn update_temporary_password();
+        fn save_remote_code(String);
         fn set_permanent_password(String);
         fn is_local_permanent_password_set();
         fn is_permanent_password_set();

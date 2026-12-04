@@ -88,7 +88,6 @@ lazy_static::lazy_static! {
 
 const INIT_ASYNC_JOB_STATUS: &str = " ";
 
-#[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
 #[inline]
 pub fn get_id() -> String {
     #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -652,15 +651,10 @@ pub fn temporary_password() -> String {
     return TEMPORARY_PASSWD.lock().unwrap().clone();
 }
 
-#[inline]
-pub fn update_temporary_password() {
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    connection_password::update_temporary_password();
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    allow_err!(ipc::update_temporary_password());
-}
-
 pub fn set_remote_code(value: String) -> hbb_common::ResultType<()> {
+    if value.is_empty() {
+        hbb_common::bail!("The remote code is empty");
+    }
     if config::is_disable_settings() {
         hbb_common::bail!("Settings are disabled");
     }

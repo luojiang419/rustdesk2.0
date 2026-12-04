@@ -45,7 +45,7 @@ class _Binding extends Fake implements RustdeskImpl {
 
   @override
   Future<String> mainGetTemporaryPassword({dynamic hint}) async =>
-      savedCode == '' ? 'new-code' : savedCode ?? 'old-code';
+      savedCode ?? 'old-code';
 
   @override
   Future<bool?> sessionGetRemember(
@@ -84,13 +84,14 @@ void main() {
             initialEntries: [OverlayEntry(builder: (_) => const Scaffold())])));
   }
 
-  Future<void> openRemoteCodeField(WidgetTester tester) async {
+  Future<void> openRemoteCodeField(WidgetTester tester,
+      {String code = 'old-code'}) async {
     binding.savedCode = null;
     binding.failSave = false;
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: RemoteCodeField(
-          code: 'old-code',
+          code: code,
           onSave: gFFI.serverModel.saveRemoteCode,
         ),
       ),
@@ -129,13 +130,38 @@ void main() {
     expect(find.text('old-code'), findsOneWidget);
   });
 
-  testWidgets('refresh applies the new code returned by the host',
+  testWidgets('1234 is prefilled and saved only on confirmation',
       (tester) async {
-    await openRemoteCodeField(tester);
-    await tester.tap(find.byTooltip('Refresh remote code'));
+    await openRemoteCodeField(tester, code: '');
+    expect(find.text('1234'), findsOneWidget);
+    expect(find.byIcon(Icons.refresh), findsNothing);
+    await tester.tap(find.byType(TextField));
+    FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
-    expect(binding.savedCode, '');
-    expect(find.text('new-code'), findsOneWidget);
+    expect(binding.savedCode, isNull);
+    await tester.tap(find.byTooltip('Save'));
+    await tester.pumpAndSettle();
+    expect(binding.savedCode, '1234');
+    expect(find.byTooltip('Save'), findsNothing);
+  });
+
+  testWidgets('a new device can save a manually entered first code',
+      (tester) async {
+    await openRemoteCodeField(tester, code: '');
+    await tester.enterText(find.byType(TextField), 'my-code');
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(binding.savedCode, isNull);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(binding.savedCode, 'my-code');
+  });
+
+  testWidgets('loading a saved code replaces the untouched initial value',
+      (tester) async {
+    await openRemoteCodeField(tester, code: '');
+    await openRemoteCodeField(tester, code: 'already-saved');
+    expect(find.text('already-saved'), findsOneWidget);
+    expect(binding.savedCode, isNull);
   });
 
   testWidgets('a rejected save displays an error', (tester) async {

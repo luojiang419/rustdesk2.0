@@ -18,7 +18,7 @@ struct StoredPassword {
 
 lazy_static::lazy_static! {
     static ref PASSWORD: RwLock<String> =
-        RwLock::new(load_or_generate(&Config::path(FILE_NAME)));
+        RwLock::new(load_remote_code(&Config::path(FILE_NAME)));
 }
 
 fn load(path: &Path) -> ResultType<String> {
@@ -42,26 +42,18 @@ fn save(path: &Path, password: &str) -> ResultType<()> {
     )
 }
 
-fn save_password(path: &Path, password: &str) {
-    if let Err(error) = save(path, password) {
-        log::error!("Failed to save the temporary password: {error}");
-    }
-}
-
-fn load_or_generate(path: &Path) -> String {
+fn load_remote_code(path: &Path) -> String {
     match load(path) {
         Ok(password) => password,
         Err(error)
             if error.downcast_ref::<std::io::Error>().map(|e| e.kind())
                 == Some(ErrorKind::NotFound) =>
         {
-            let password = password_security::temporary_password();
-            save_password(path, &password);
-            password
+            String::new()
         }
         Err(error) => {
             log::error!("Failed to read the temporary password: {error}");
-            password_security::temporary_password()
+            String::new()
         }
     }
 }
@@ -74,16 +66,9 @@ pub fn load_temporary_password() {
     lazy_static::initialize(&PASSWORD);
 }
 
-pub fn update_temporary_password() {
-    if let Err(error) = set_remote_code(String::new()) {
-        log::error!("Failed to refresh the remote code: {error}");
-    }
-}
-
-pub fn set_remote_code(mut value: String) -> ResultType<String> {
+pub fn set_remote_code(value: String) -> ResultType<String> {
     if value.is_empty() {
-        password_security::update_temporary_password();
-        value = password_security::temporary_password();
+        return Err(anyhow!("The remote code is empty"));
     }
     let mut password = PASSWORD.write().unwrap();
     save(&Config::path(FILE_NAME), &value)?;
@@ -96,22 +81,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn temporary_password_survives_reload_and_saves_rotation() -> ResultType<()> {
+    fn remote_code_is_created_only_by_a_manual_save() -> ResultType<()> {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let path = dir.join(FILE_NAME);
-        let initial = load_or_generate(&path);
-        let reloaded = load(&path);
-        let rotated = "  自定义远程码  ";
-        save(&path, rotated)?;
-        let after_rotation = load_or_generate(&path);
-        let raw = std::fs::read_to_string(&path)?;
+        assert!(load_remote_code(&path).is_empty());
+        assert!(!path.exists());
+        assert!(set_remote_code(String::new()).is_err());
+        for code in ["1234", "  自定义远程码  "] {
+            save(&path, code)?;
+            assert_eq!(load_remote_code(&path), code);
+            assert!(!std::fs::read_to_string(&path)?.contains(&format!("\"{code}\"")));
+        }
         std::fs::remove_file(path)?;
         std::fs::remove_dir(dir)?;
-
-        assert!(!initial.is_empty());
-        assert_eq!(reloaded?, initial);
-        assert_eq!(after_rotation, rotated);
-        assert!(!raw.contains(rotated));
         Ok(())
     }
 }

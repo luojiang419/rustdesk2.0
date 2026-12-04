@@ -1056,15 +1056,6 @@ async fn handle(data: Data, stream: &mut Connection) {
                     };
                     updated = saved.is_some();
                     allow_err!(stream.send(&Data::Config((name.clone(), saved))).await);
-                } else if name == "temporary-password" {
-                    if let Err(error) = tokio::task::spawn_blocking(
-                        crate::connection_password::update_temporary_password,
-                    )
-                    .await
-                    {
-                        log::error!("Failed to rotate the temporary password: {error}");
-                        updated = false;
-                    }
                 } else if name == "permanent-password" {
                     if Config::is_disable_change_permanent_password() {
                         log::warn!("Changing permanent password is disabled");
@@ -1832,10 +1823,6 @@ async fn set_data_async(data: &Data) -> ResultType<()> {
 #[tokio::main(flavor = "current_thread")]
 pub async fn set_config(name: &str, value: String) -> ResultType<()> {
     set_config_async(name, value).await
-}
-
-pub fn update_temporary_password() -> ResultType<()> {
-    set_config("temporary-password", "".to_owned())
 }
 
 #[tokio::main(flavor = "current_thread")]

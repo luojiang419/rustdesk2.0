@@ -2237,9 +2237,8 @@ pub fn main_start_service() {
     }
 }
 
-pub fn main_update_temporary_password() {
-    update_temporary_password();
-}
+// Retained for clients using the old bridge ABI. Remote codes are now set manually.
+pub fn main_update_temporary_password() {}
 
 pub fn main_check_super_user_permission() -> bool {
     check_super_user_permission()

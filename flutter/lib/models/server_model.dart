@@ -160,12 +160,11 @@ class ServerModel with ChangeNotifier {
   }
 
   Future<String> saveRemoteCode(String code) async {
+    if (code.isEmpty) throw ArgumentError.value(code, 'code');
     await bind.mainSetOption(key: 'remote-code', value: code);
-    final saved = code.isEmpty ? await bind.mainGetTemporaryPassword() : code;
-    if (saved.isEmpty) throw StateError('Failed to read the saved remote code');
     _remoteCodeRevision++;
-    _updateRemoteCode(saved);
-    return saved;
+    _updateRemoteCode(code);
+    return code;
   }
 
   void _updateRemoteCode(String code) {
