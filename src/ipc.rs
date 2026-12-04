@@ -41,7 +41,7 @@ use hbb_common::{
     config::{self, Config, Config2},
     futures::StreamExt as _,
     futures_util::sink::SinkExt,
-    log, password_security as password, timeout,
+    log, timeout,
     tokio::{
         self,
         io::{AsyncRead, AsyncWrite},
@@ -965,7 +965,17 @@ async fn handle(data: Data, stream: &mut Connection) {
                 if name == "id" {
                     value = Some(Config::get_id());
                 } else if name == "temporary-password" {
-                    value = Some(password::temporary_password());
+                    value = match tokio::task::spawn_blocking(
+                        crate::connection_password::temporary_password,
+                    )
+                    .await
+                    {
+                        Ok(password) => Some(password),
+                        Err(error) => {
+                            log::error!("Failed to read the temporary password: {error}");
+                            None
+                        }
+                    };
                 } else if name == "permanent-password-storage-and-salt" {
                     let (storage, salt) = Config::get_local_permanent_password_storage_and_salt();
                     value = Some(storage + "\n" + &salt);
@@ -1025,7 +1035,14 @@ async fn handle(data: Data, stream: &mut Connection) {
                         Config::set_id(&value);
                     }
                 } else if name == "temporary-password" {
-                    password::update_temporary_password();
+                    if let Err(error) = tokio::task::spawn_blocking(
+                        crate::connection_password::update_temporary_password,
+                    )
+                    .await
+                    {
+                        log::error!("Failed to rotate the temporary password: {error}");
+                        updated = false;
+                    }
                 } else if name == "permanent-password" {
                     if Config::is_disable_change_permanent_password() {
                         log::warn!("Changing permanent password is disabled");

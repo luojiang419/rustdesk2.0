@@ -648,6 +648,9 @@ pub fn check_zombie() {
 #[cfg(any(target_os = "android", target_os = "ios"))]
 #[tokio::main]
 pub async fn start_server(_is_server: bool) {
+    allow_err!(
+        tokio::task::spawn_blocking(crate::connection_password::load_temporary_password).await
+    );
     allow_err!(crate::trusted_devices::initialize());
     crate::RendezvousMediator::start_all().await;
 }
@@ -732,6 +735,9 @@ pub async fn start_server(is_server: bool, no_server: bool) {
         }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         wait_initial_config_sync().await;
+        allow_err!(
+            tokio::task::spawn_blocking(crate::connection_password::load_temporary_password).await
+        );
         allow_err!(crate::trusted_devices::initialize());
         #[cfg(target_os = "windows")]
         crate::platform::try_kill_broker();

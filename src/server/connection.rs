@@ -1945,7 +1945,10 @@ impl Connection {
         // One-time means gone once it has let a peer in, not once that peer
         // leaves. This session's later logins come in on the password the
         // session remembers, so they are not affected.
-        password::update_temporary_password();
+        allow_err!(tokio::task::spawn_blocking(
+            crate::connection_password::update_temporary_password
+        )
+        .await);
         // Releases the budget `check_id_whitelist` charges against this address: only a peer
         // that got this far proved more than a self-reported id.
         self.clear_id_whitelist_failures();
@@ -2630,7 +2633,7 @@ impl Connection {
     // not whether later authorization steps succeed. A successful temporary-password
     // match clears this state immediately, and the counter also resets whenever the
     // temporary password changes or is rotated.
-    fn check_update_temporary_password(&self, temporary_password_success: bool) {
+    fn check_update_temporary_password(ip: &str, temporary_password_success: bool) {
         const MAX_CONSECUTIVE_FAILURES: i32 = 10;
         #[derive(Default)]
         struct State {
@@ -2647,7 +2650,7 @@ impl Connection {
         }
 
         let mut state = TEMPORARY_PASSWORD_FAILURES.lock().unwrap();
-        let current_password = password::temporary_password();
+        let current_password = crate::connection_password::temporary_password();
         if current_password.is_empty() {
             return;
         }
@@ -2666,12 +2669,12 @@ impl Connection {
             return;
         }
 
-        password::update_temporary_password();
-        let new_password = password::temporary_password();
+        crate::connection_password::update_temporary_password();
+        let new_password = crate::connection_password::temporary_password();
         log::warn!(
             "Temporary password rotated after too many consecutive wrong attempts: failures={}, ip={}",
             state.failures,
-            self.ip,
+            ip,
         );
         state.password = new_password;
         state.failures = 0;
@@ -2679,7 +2682,7 @@ impl Connection {
 
     fn validate_password(&mut self, allow_permanent_password: bool) -> bool {
         if password::temporary_enabled() {
-            let password = password::temporary_password();
+            let password = crate::connection_password::temporary_password();
             if self.validate_password_plain(&password) {
                 self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::TemporaryPassword);
                 raii::AuthedConnID::update_or_insert_session(
@@ -2687,7 +2690,7 @@ impl Connection {
                     Some(password),
                     Some(false),
                 );
-                self.check_update_temporary_password(true);
+                Self::check_update_temporary_password(&self.ip, true);
                 return true;
             }
         }
@@ -3138,7 +3141,11 @@ impl Connection {
                 }
                 if !self.validate_password(allow_logon_screen_password) {
                     self.update_failure_with_scope(failure, false, 0, FailureScope::Default);
-                    self.check_update_temporary_password(false);
+                    let ip = self.ip.clone();
+                    allow_err!(tokio::task::spawn_blocking(move || {
+                        Self::check_update_temporary_password(&ip, false);
+                    })
+                    .await);
                     self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_WRONG)
                         .await;
                     self.try_start_cm(lr.my_id, lr.my_name, false);

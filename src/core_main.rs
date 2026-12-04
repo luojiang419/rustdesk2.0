@@ -419,6 +419,13 @@ pub fn core_main() -> Option<CoreMainAction> {
                 hbb_common::allow_err!(handler.join());
             }
             return None;
+        } else if cfg!(windows) && args[0] == "--init-service-config" {
+            #[cfg(windows)]
+            if let Some(source) = args.get(1) {
+                let source = std::path::Path::new(source);
+                hbb_common::allow_err!(crate::platform::init_service_config(source));
+            }
+            return None;
         } else if args[0] == "--import-config" {
             if args.len() == 2 {
                 let filepath;

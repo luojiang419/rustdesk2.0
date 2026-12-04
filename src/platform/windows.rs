@@ -24,7 +24,10 @@ use std::{
     mem,
     os::{
         raw::c_ulong,
-        windows::{ffi::OsStringExt, process::CommandExt},
+        windows::{
+            ffi::{OsStrExt, OsStringExt},
+            process::CommandExt,
+        },
     },
     path::*,
     ptr::null_mut,
@@ -1671,6 +1674,7 @@ pub fn install_me(options: &str, path: String, silent: bool, debug: bool) -> Res
     if get_windows_installer_state(&installed_subkey)? == Some(true) {
         bail!("Cannot install the EXE package over an existing MSI installation");
     }
+    let first_install = get_reg_of(&installed_subkey, "InstallLocation").is_empty();
     let uninstall_str = get_uninstall(false, false)?;
     let mut path = path.trim_end_matches('\\').to_owned();
     let (subkey, _path, start_menu, exe) = get_default_install_info();
@@ -1774,7 +1778,7 @@ if exist \"{tmp_path}\\{app_name} Tray.lnk\" del /f /q \"{tmp_path}\\{app_name} 
     let src_exe = cur_exe.clone();
 
     // potential bug here: if run_cmd cancelled, but config file is changed.
-    if let Some(lic) = get_license() {
+    if let Some(lic) = first_install.then(get_license).flatten() {
         Config::set_option("key".into(), lic.key);
         Config::set_option("custom-rendezvous-server".into(), lic.host);
         Config::set_option("api-server".into(), lic.api);
@@ -1850,7 +1854,7 @@ copy /Y \"{tmp_path}\\Uninstall {app_name}.lnk\" \"{path}\\\"
         sleep = if debug { "timeout 300" } else { "" },
         dels = if debug { "" } else { &dels },
         copy_exe = copy_exe_cmd(&src_exe, &exe, &path)?,
-        import_config = get_import_config(&exe),
+        import_config = get_import_config(&exe, "--init-service-config"),
     );
     run_cmds(
         InstallCommands {
@@ -3471,7 +3475,7 @@ copy /Y \"%RUSTDESK_OUTPUT_DIR%\\{app_name} Tray.lnk\" \"%PROGRAMDATA%\\Microsof
 {import_config}
 {create_service}
     ",
-        import_config = get_import_config(exe),
+        import_config = get_import_config(exe, "--import-config"),
         create_service = service_control_command("create-service-with-rollback", exe, false)?,
     );
     Ok(InstallCommands {
@@ -4108,10 +4112,70 @@ fn service_control_command(operation: &str, exe: &str, installed_now: bool) -> R
     ))
 }
 
-fn get_import_config(exe: &str) -> String {
-    // --import-config does not register a service dispatcher, so SCM can report
-    // a start failure even when import runs. Preserve this legacy contract for
-    // older installed executables.
+pub fn init_service_config(source: &Path) -> ResultType<()> {
+    let source_dir = source
+        .parent()
+        .ok_or_else(|| anyhow!("Missing source configuration directory"))?;
+    seed_service_config(
+        source_dir,
+        &[
+            Config::file(),
+            config::Config2::file(),
+            Config::path(crate::connection_password::FILE_NAME),
+        ],
+    )
+}
+
+fn seed_service_config(source_dir: &Path, destinations: &[PathBuf]) -> ResultType<()> {
+    for destination in destinations {
+        let (Some(parent), Some(name)) = (destination.parent(), destination.file_name()) else {
+            bail!("Invalid service configuration path: {}", destination.display());
+        };
+        let source = source_dir.join(name);
+        if destination.try_exists()? {
+            continue;
+        }
+        let data = match fs::read(source) {
+            Ok(data) => data,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        fs::create_dir_all(parent)?;
+        let staged = destination.with_extension(format!("init-{}", uuid::Uuid::new_v4()));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged)?;
+        let written = file.write_all(&data).and_then(|()| file.sync_all());
+        drop(file);
+        let result = written.and_then(|()| {
+            let from: Vec<u16> = staged.as_os_str().encode_wide().chain(Some(0)).collect();
+            let to: Vec<u16> = destination.as_os_str().encode_wide().chain(Some(0)).collect();
+            // MoveFileW publishes the complete file with the service directory's
+            // permissions and fails if the destination was created in the meantime.
+            if unsafe { MoveFileW(from.as_ptr(), to.as_ptr()) } != 0 {
+                return Ok(());
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                return Ok(());
+            }
+            Err(error)
+        });
+        if let Err(error) = fs::remove_file(staged) {
+            if error.kind() != io::ErrorKind::NotFound {
+                log::warn!("Could not remove staged service configuration: {error}");
+            }
+        }
+        if let Err(error) = result {
+            bail!("Could not initialize {}: {error}", destination.display());
+        }
+    }
+    Ok(())
+}
+
+fn get_import_config(exe: &str, command: &str) -> String {
+    // The short-lived import process does not register a service dispatcher.
     if config::is_outgoing_only() {
         return "".to_string();
     }
@@ -4121,7 +4185,7 @@ fn get_import_config(exe: &str) -> String {
     format!("
 sc stop {app_name}
 sc delete {app_name}
-sc create {app_name} binpath= \"\\\"{exe}\\\" --import-config \\\"{config_path}\\\"\" start= auto DisplayName= \"{app_name} Service\"
+sc create {app_name} binpath= \"\\\"{exe}\\\" {command} \\\"{config_path}\\\"\" start= auto DisplayName= \"{app_name} Service\"
 sc start {app_name}
 sc stop {app_name}
 sc delete {app_name}
@@ -5014,6 +5078,40 @@ pub(super) fn get_pids_with_first_arg_by_wmic<S1: AsRef<str>, S2: AsRef<str>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn service_install_seeds_missing_files_and_preserves_existing_config() -> ResultType<()> {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let user = root.join("user");
+        let service = root.join("service");
+        fs::create_dir_all(&user)?;
+        let files = [
+            ("RUSTDESK2.0.toml", "user identity and fixed password"),
+            ("RUSTDESK2.02.toml", "user settings"),
+            (crate::connection_password::FILE_NAME, "encrypted temporary password"),
+        ];
+        let destinations = files.map(|(name, _)| service.join(name));
+        for (name, data) in files {
+            fs::write(user.join(name), data)?;
+        }
+        seed_service_config(&user, &destinations)?;
+        for (name, _) in files {
+            fs::write(user.join(name), "newer stale user copy")?;
+        }
+        seed_service_config(&user, &destinations)?;
+
+        for (path, (_, original)) in destinations.into_iter().zip(files) {
+            assert_eq!(fs::read_to_string(&path)?, original);
+            fs::remove_file(path)?;
+        }
+        for (name, _) in files {
+            fs::remove_file(user.join(name))?;
+        }
+        fs::remove_dir(service)?;
+        fs::remove_dir(user)?;
+        fs::remove_dir(root)?;
+        Ok(())
+    }
 
     #[test]
     fn vbs_files_use_utf16le_with_bom_and_crlf() {

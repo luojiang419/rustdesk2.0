@@ -48,6 +48,7 @@ mod trusted_devices;
 mod clipboard;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod core_main;
+mod connection_password;
 mod custom_server;
 mod lang;
 pub mod server_profiles;

@@ -282,19 +282,40 @@ pub fn is_installed_daemon(prompt: bool) -> bool {
         return false;
     };
 
+    let config_file = hbb_common::config::Config::file();
+    let options_file = hbb_common::config::Config2::file();
+    let Some(config_dir) = config_file.parent() else {
+        return false;
+    };
+    let (Some(config_name), Some(options_name), Some(profile_name)) = (
+        config_file.file_name(),
+        options_file.file_name(),
+        config_dir.file_name(),
+    ) else {
+        return false;
+    };
+    let root_config_dir = Path::new("/var/root/Library/Preferences").join(profile_name);
+    let config_name = config_name.to_owned();
+    let options_name = options_name.to_owned();
+    let config_dir = config_dir.to_owned();
+
     std::thread::spawn(move || {
         match std::process::Command::new("osascript")
             .arg("-e")
             .arg(install_script_body)
             .arg(daemon_plist_body)
             .arg(agent_plist_body)
-            .arg(&get_active_username())
+            .arg(config_dir)
+            .arg(root_config_dir)
+            .arg(config_name)
+            .arg(options_name)
+            .arg(crate::connection_password::FILE_NAME)
             .status()
         {
             Err(e) => {
                 log::error!("run osascript failed: {}", e);
             }
-            _ => {
+            Ok(status) if status.success() => {
                 let installed = std::path::Path::new(&agent_plist_file).exists();
                 log::info!("Agent file {} installed: {}", agent_plist_file, installed);
                 if installed {
@@ -305,6 +326,7 @@ pub fn is_installed_daemon(prompt: bool) -> bool {
                         .ok();
                 }
             }
+            Ok(status) => log::error!("Service installation failed: {status}"),
         }
     });
     false
