@@ -21,6 +21,34 @@ const std::vector<std::string> parameters_white_list = {"--install", "--cm"};
 
 const wchar_t* getWindowClassName();
 
+// Preview and installed builds can share both the window class and the title.
+static HWND FindMainWindowForThisExecutable(const std::wstring& title) {
+  std::wstring current_path(32768, L'\0');
+  DWORD current_length = static_cast<DWORD>(current_path.size());
+  if (!::QueryFullProcessImageNameW(::GetCurrentProcess(), 0,
+                                    current_path.data(), &current_length)) {
+    return nullptr;
+  }
+  std::wstring peer_path(current_path.size(), L'\0');
+  HWND window = nullptr;
+  while ((window = ::FindWindowExW(nullptr, window, getWindowClassName(),
+                                   title.c_str())) != nullptr) {
+    DWORD pid = 0;
+    ::GetWindowThreadProcessId(window, &pid);
+    HANDLE process = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) continue;
+    DWORD length = static_cast<DWORD>(peer_path.size());
+    const BOOL found = ::QueryFullProcessImageNameW(process, 0, peer_path.data(),
+                                                    &length);
+    ::CloseHandle(process);
+    if (found && ::CompareStringOrdinal(current_path.data(), current_length,
+                                        peer_path.data(), length, TRUE) == CSTR_EQUAL) {
+      return window;
+    }
+  }
+  return nullptr;
+}
+
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command)
 {
@@ -94,7 +122,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
 
   // Uri links dispatch
-  HWND hwnd = ::FindWindowW(getWindowClassName(), app_name.c_str());
+  HWND hwnd = FindMainWindowForThisExecutable(app_name);
   if (hwnd != NULL) {
     // Allow multiple flutter instances when being executed by parameters
     // contained in whitelists.
