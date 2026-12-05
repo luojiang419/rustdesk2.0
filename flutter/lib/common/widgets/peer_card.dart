@@ -16,6 +16,7 @@ import '../../models/peer_model.dart';
 import '../../models/platform_model.dart';
 import '../../desktop/widgets/material_mod_popup_menu.dart' as mod_menu;
 import '../../desktop/widgets/popup_menu.dart';
+import '../../desktop/widgets/home_card.dart';
 import 'dart:math' as math;
 
 typedef PopupMenuEntryBuilder = Future<List<mod_menu.PopupMenuEntry<String>>>
@@ -89,23 +90,29 @@ class _PeerCardState extends State<_PeerCard>
   Widget gestureDetector({required Widget child}) {
     final PeerTabModel peerTabModel = Provider.of(context);
     final peer = super.widget.peer;
+    if (_deviceCard) {
+      return InkWell(
+        borderRadius: BorderRadius.circular(_cardRadius),
+        onTap: () => peerTabModel.multiSelectionMode
+            ? peerTabModel.select(peer)
+            : _openDevice(peer),
+        onLongPress: () => peerTabModel.select(peer),
+        child: child,
+      );
+    }
     return GestureDetector(
         // Web card actions have their own semantics; preserve pointer double-clicks.
         excludeFromSemantics: isWebDesktop,
-        onDoubleTap: peerTabModel.multiSelectionMode || _deviceCard
+        onDoubleTap: peerTabModel.multiSelectionMode
             ? null
             : () => widget.connect(context, peer.id),
         onTap: () {
           if (peerTabModel.multiSelectionMode) {
             peerTabModel.select(peer);
+          } else if (isMobile) {
+            widget.connect(context, peer.id);
           } else {
-            if (_deviceCard) {
-              _openDevice(peer);
-            } else if (isMobile) {
-              widget.connect(context, peer.id);
-            } else {
-              peerTabModel.select(peer);
-            }
+            peerTabModel.select(peer);
           }
         },
         onLongPress: () => peerTabModel.select(peer),
@@ -125,6 +132,12 @@ class _PeerCardState extends State<_PeerCard>
 
   Widget _buildLandscape() {
     final peer = super.widget.peer;
+    if (_deviceCard && peerCardUiType.value == PeerUiType.grid) {
+      return HomeCard(
+        highlightOnHover: true,
+        child: gestureDetector(child: _deviceGridCard(peer)),
+      );
+    }
     var deco = Rx<BoxDecoration?>(
       BoxDecoration(
         border: Border.all(color: Colors.transparent, width: _borderWidth),
@@ -329,79 +342,87 @@ class _PeerCardState extends State<_PeerCard>
     }).catchError((Object error) => showToast(error.toString()));
   }
 
-  Widget _deviceGridCard(Peer peer, Rx<BoxDecoration?> hover) {
+  Widget _deviceGridCard(Peer peer) {
     final theme = Theme.of(context);
     final online = peer.online;
-    final statusColor = online ? const Color(0xff198459) : theme.hintColor;
-    return Obx(() => Container(
-          padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-          foregroundDecoration: hover.value,
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surface,
-            borderRadius: BorderRadius.circular(_cardRadius),
-            border: Border.all(color: theme.dividerColor.withOpacity(.22)),
+    final ink = theme.colorScheme.onSurface;
+    final statusColor = online
+        ? (theme.brightness == Brightness.dark
+            ? const Color(0xFF83D9B7)
+            : const Color(0xFF176548))
+        : ink.withValues(alpha: .72);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 12, 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+                color: ink.withValues(alpha: .08),
+                borderRadius: BorderRadius.circular(9)),
+            child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Icon(
+                    peer.platform == kPeerPlatformAndroid
+                        ? Icons.phone_android_rounded
+                        : Icons.desktop_windows_outlined,
+                    color: ink,
+                    size: 21)),
           ),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                    color: MyTheme.accent.withOpacity(.12),
-                    borderRadius: BorderRadius.circular(9)),
-                child: const Padding(
-                    padding: EdgeInsets.all(8),
-                    child: Icon(Icons.desktop_windows_outlined,
-                        color: MyTheme.accent, size: 21)),
-              ),
-              const Spacer(),
-              if (!gFFI.peerTabModel.multiSelectionMode)
-                ListenableBuilder(
-                    listenable: gFFI.favoritePeersModel,
-                    builder: (_, __) {
-                      final saved = gFFI.favoritePeersModel.peers
-                          .any((p) => p.id == peer.id);
-                      return IconButton(
-                        tooltip: translate(saved
-                            ? 'Remove from Favorites'
-                            : 'Add to Favorites'),
-                        icon: Icon(
-                            saved
-                                ? Icons.star_rounded
-                                : Icons.star_outline_rounded,
-                            size: 21,
-                            color: saved
-                                ? const Color(0xffdf9c25)
-                                : theme.hintColor),
-                        onPressed: () => _toggleFavorite(peer.id),
-                      );
-                    }),
-              checkBoxOrActionMoreLandscape(peer, isTile: false),
-            ]),
-            const Spacer(),
-            Text(peer.deviceName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 5),
-            Row(children: [
-              Expanded(
-                  child: Text(
-                      peer.lanIp.isEmpty ? formatID(peer.id) : peer.lanIp,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall)),
-              Icon(Icons.circle, size: 7, color: statusColor),
-              const SizedBox(width: 4),
-              Text(translate(online ? 'Online' : 'Offline'),
-                  style: TextStyle(fontSize: 12, color: statusColor)),
-            ]),
-          ]),
-        ));
+          const Spacer(),
+          if (!gFFI.peerTabModel.multiSelectionMode)
+            ListenableBuilder(
+                listenable: gFFI.favoritePeersModel,
+                builder: (_, __) {
+                  final saved =
+                      gFFI.favoritePeersModel.peers.any((p) => p.id == peer.id);
+                  return IconButton(
+                    tooltip: translate(
+                        saved ? 'Remove from Favorites' : 'Add to Favorites'),
+                    icon: Icon(
+                        saved ? Icons.star_rounded : Icons.star_outline_rounded,
+                        size: 21,
+                        color:
+                            saved ? const Color(0xffdf9c25) : theme.hintColor),
+                    onPressed: () => _toggleFavorite(peer.id),
+                  );
+                }),
+          checkBoxOrActionMoreLandscape(peer, isTile: false),
+        ]),
+        const Spacer(),
+        Text(peer.deviceName,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 5),
+        Row(children: [
+          Expanded(
+              child: Text(peer.lanIp.isEmpty ? formatID(peer.id) : peer.lanIp,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: ink.withValues(alpha: .72)))),
+          const SizedBox(width: 4),
+          DecoratedBox(
+            decoration: BoxDecoration(
+                color: statusColor.withValues(alpha: .1),
+                borderRadius: BorderRadius.circular(20)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.circle, size: 6, color: statusColor),
+                const SizedBox(width: 4),
+                Text(translate(online ? 'Online' : 'Offline'),
+                    style: TextStyle(fontSize: 11, color: statusColor)),
+              ]),
+            ),
+          ),
+        ]),
+      ]),
+    );
   }
 
   Widget _buildPeerCard(
       BuildContext context, Peer peer, Rx<BoxDecoration?> deco) {
-    if (_deviceCard) return _deviceGridCard(peer, deco);
     hideUsernameOnCard ??=
         bind.mainGetBuildinOption(key: kHideUsernameOnCard) == 'Y';
     final name = hideUsernameOnCard == true

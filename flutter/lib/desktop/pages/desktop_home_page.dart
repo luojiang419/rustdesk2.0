@@ -24,6 +24,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:window_size/window_size.dart' as window_size;
 import '../widgets/button.dart';
+import '../widgets/home_card.dart';
 
 class DesktopHomePage extends StatefulWidget {
   const DesktopHomePage({Key? key}) : super(key: key);
@@ -92,9 +93,22 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         alignment: Alignment.center,
         child: loadLogo(),
       ),
-      if (isOutgoingOnly) buildTip(context) else _buildDeviceIdentity(context),
-      if (!isOutgoingOnly) buildIDBoard(context),
-      if (!isOutgoingOnly) buildPasswordBoard(context),
+      if (isOutgoingOnly)
+        buildTip(context)
+      else
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
+          child: HomeCard(
+            child: Column(
+              children: [
+                _buildDeviceIdentity(context),
+                const Divider(height: 1, indent: 14, endIndent: 14),
+                buildIDBoard(context),
+                buildPasswordBoard(context),
+              ],
+            ),
+          ),
+        ),
       FutureBuilder<Widget>(
         future: Future.value(
             Obx(() => buildHelpCards(stateGlobal.updateUrl.value))),
@@ -132,7 +146,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     return ChangeNotifierProvider.value(
       value: gFFI.serverModel,
       child: Container(
-        width: isIncomingOnly ? 280.0 : 200.0,
+        width: isIncomingOnly ? 280.0 : 216.0,
         color: Theme.of(context).colorScheme.background,
         child: Stack(
           children: [
@@ -199,7 +213,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   Widget _buildDeviceIdentity(BuildContext context) {
     final name = _deviceName.isEmpty ? _username : _deviceName;
     return ListTile(
-      contentPadding: const EdgeInsets.fromLTRB(18, 8, 8, 6),
+      contentPadding: const EdgeInsets.fromLTRB(14, 6, 6, 4),
       title: Text(translate('Your Desktop'),
           style: Theme.of(context).textTheme.bodySmall),
       subtitle: Text(name,
@@ -229,16 +243,12 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   buildIDBoard(BuildContext context) {
     final model = gFFI.serverModel;
     return Container(
-      margin: const EdgeInsets.only(left: 20, right: 11),
+      margin: const EdgeInsets.fromLTRB(7, 8, 7, 0),
       height: 57,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.baseline,
         textBaseline: TextBaseline.alphabetic,
         children: [
-          Container(
-            width: 2,
-            decoration: const BoxDecoration(color: MyTheme.accent),
-          ).marginOnly(top: 5),
           Expanded(
             child: Padding(
               padding: const EdgeInsets.only(left: 7),
@@ -277,6 +287,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                         readOnly: true,
                         decoration: InputDecoration(
                           border: InputBorder.none,
+                          filled: false,
                           contentPadding: EdgeInsets.only(top: 10, bottom: 10),
                         ),
                         style: TextStyle(
@@ -324,19 +335,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       value: gFFI.serverModel,
       child: Consumer<ServerModel>(
         builder: (context, model, child) => Padding(
-          padding: const EdgeInsets.fromLTRB(20, 13, 16, 13),
-          child: Row(
-            children: [
-              Container(width: 2, height: 52, color: MyTheme.accent),
-              const SizedBox(width: 7),
-              Expanded(
-                child: RemoteCodeField(
-                  code: model.remoteCode,
-                  onSave: model.saveRemoteCode,
-                  editable: !bind.isDisableSettings(),
-                ),
-              ),
-            ],
+          padding: const EdgeInsets.fromLTRB(14, 13, 14, 16),
+          child: RemoteCodeField(
+            code: model.remoteCode,
+            onSave: model.saveRemoteCode,
+            editable: !bind.isDisableSettings(),
           ),
         ),
       ),

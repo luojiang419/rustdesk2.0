@@ -2,7 +2,6 @@
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/widgets/connection_page_title.dart';
@@ -20,6 +19,7 @@ import '../../common/widgets/peer_tab_page.dart';
 import '../../common/widgets/autocomplete.dart';
 import '../../models/platform_model.dart';
 import '../../desktop/widgets/material_mod_popup_menu.dart' as mod_menu;
+import '../widgets/home_card.dart';
 
 class OnlineStatusWidget extends StatefulWidget {
   const OnlineStatusWidget({Key? key, this.onSvcStatusChanged})
@@ -371,12 +371,14 @@ class _ConnectionPageState extends State<ConnectionPage>
   /// UI for the remote ID TextField.
   /// Search for a peer.
   Widget _buildRemoteIDTextField(BuildContext context) {
-    var w = Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-      decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
-          borderRadius: const BorderRadius.all(Radius.circular(13)),
-          border: Border.all(color: Theme.of(context).colorScheme.background)),
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final fieldBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide(color: colors.onSurface.withValues(alpha: .24)),
+    );
+    return HomeCard(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       child: Ink(
         child: Column(
           children: [
@@ -456,7 +458,13 @@ class _ConnectionPageState extends State<ConnectionPage>
                           cursorColor:
                               Theme.of(context).textTheme.titleLarge?.color,
                           decoration: InputDecoration(
-                              filled: false,
+                              filled: true,
+                              fillColor: theme.scaffoldBackgroundColor,
+                              enabledBorder: fieldBorder,
+                              focusedBorder: fieldBorder.copyWith(
+                                  borderSide: BorderSide(
+                                      color: colors.onSurface.withValues(alpha: .72),
+                                      width: 1.5)),
                               counterText: '',
                               hintText: _idInputFocused.value
                                   ? null
@@ -546,8 +554,14 @@ class _ConnectionPageState extends State<ConnectionPage>
                   child:
                       Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                     SizedBox(
-                      height: 28.0,
+                      height: 36,
                       child: ElevatedButton(
+                        style: theme.brightness == Brightness.dark
+                            ? ElevatedButton.styleFrom(
+                                backgroundColor: colors.onSurface,
+                                foregroundColor: colors.surface,
+                                elevation: 0)
+                            : null,
                         onPressed: () {
                           onConnect();
                         },
@@ -556,8 +570,8 @@ class _ConnectionPageState extends State<ConnectionPage>
                     ),
                     const SizedBox(width: 8),
                     Container(
-                      height: 28.0,
-                      width: 28.0,
+                      height: 36,
+                      width: 32,
                       decoration: BoxDecoration(
                         border:
                             Border.all(color: Theme.of(context).dividerColor),
@@ -568,12 +582,12 @@ class _ConnectionPageState extends State<ConnectionPage>
                           builder: (context, setState) {
                             var offset = Offset(0, 0);
                             return Obx(() => InkWell(
-                                  child: _menuOpen.value
-                                      ? Transform.rotate(
-                                          angle: pi,
-                                          child: Icon(IconFont.more, size: 14),
-                                        )
-                                      : Icon(IconFont.more, size: 14),
+                                  child: AnimatedRotation(
+                                    turns: _menuOpen.value ? .5 : 0,
+                                    duration: HomeCard.duration(context),
+                                    curve: HomeCard.curve,
+                                    child: Icon(IconFont.more, size: 14),
+                                  ),
                                   onTapDown: (e) {
                                     offset = e.globalPosition;
                                   },
@@ -660,6 +674,5 @@ class _ConnectionPageState extends State<ConnectionPage>
         ),
       ),
     );
-    return w;
   }
 }

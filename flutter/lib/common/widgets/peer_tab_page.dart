@@ -13,6 +13,7 @@ import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
 import 'package:flutter_hbb/desktop/widgets/material_mod_popup_menu.dart'
     as mod_menu;
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
+import 'package:flutter_hbb/desktop/widgets/home_card.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 
@@ -138,7 +139,7 @@ class _PeerTabPageState extends State<PeerTabPage>
                     style: Theme.of(context)
                         .textTheme
                         .titleLarge
-                        ?.copyWith(fontWeight: FontWeight.w700))),
+                        ?.copyWith(fontWeight: FontWeight.w600))),
             ..._landscapeRightActions(context),
           ]),
           const SizedBox(height: 12),
@@ -182,8 +183,7 @@ class _PeerTabPageState extends State<PeerTabPage>
           final selected = model.currentTab == t;
           final color = selected
               ? MyTheme.tabbar(context).selectedTextColor
-              : MyTheme.tabbar(context).unSelectedTextColor
-            ?..withOpacity(0.5);
+              : MyTheme.tabbar(context).unSelectedTextColor;
           final hover = false.obs;
           final deco = BoxDecoration(
               color: Theme.of(context).colorScheme.background,
@@ -201,16 +201,23 @@ class _PeerTabPageState extends State<PeerTabPage>
                     message: model.tabTooltip(t),
                     onTriggered: isMobile ? mobileShowTabVisibilityMenu : null,
                     child: InkWell(
-                      child: Container(
+                      child: AnimatedContainer(
+                        duration: isDesktop
+                            ? HomeCard.duration(context)
+                            : Duration.zero,
+                        curve: HomeCard.curve,
                         padding: isDesktop
                             ? const EdgeInsets.symmetric(horizontal: 10)
                             : null,
                         decoration: isDesktop
                             ? BoxDecoration(
-                                borderRadius: BorderRadius.circular(9),
+                                borderRadius: BorderRadius.circular(12),
                                 color: hover.value || selected
                                     ? (selected
-                                        ? MyTheme.accent.withOpacity(0.14)
+                                        ? Theme.of(context)
+                                            .colorScheme
+                                            .onSurface
+                                            .withValues(alpha: .12)
                                         : Theme.of(context).hoverColor)
                                     : null)
                             : (hover.value
@@ -218,14 +225,11 @@ class _PeerTabPageState extends State<PeerTabPage>
                                 : (selected ? decoBorder : null)),
                         child: isDesktop
                             ? Row(children: [
-                                Icon(model.tabIcon(t),
-                                    size: 16,
-                                    color: selected ? MyTheme.accent : color),
+                                Icon(model.tabIcon(t), size: 16, color: color),
                                 const SizedBox(width: 6),
                                 Text(model.tabTooltip(t),
                                     style: TextStyle(
-                                        color:
-                                            selected ? MyTheme.accent : color,
+                                        color: color,
                                         fontWeight: selected
                                             ? FontWeight.w600
                                             : FontWeight.normal)),

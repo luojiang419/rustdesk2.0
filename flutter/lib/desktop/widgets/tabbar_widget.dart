@@ -1480,16 +1480,16 @@ class TabbarTheme extends ThemeExtension<TabbarTheme> {
       selectedTabBackgroundColor: Colors.white54);
 
   static const dark = TabbarTheme(
-      selectedTabIconColor: MyTheme.accent,
-      unSelectedTabIconColor: Color.fromARGB(255, 30, 65, 98),
-      selectedTextColor: Colors.white,
-      unSelectedTextColor: Color.fromARGB(255, 192, 192, 192),
-      selectedIconColor: Color.fromARGB(255, 192, 192, 192),
-      unSelectedIconColor: Color.fromARGB(255, 255, 255, 255),
-      dividerColor: Color.fromARGB(255, 64, 64, 64),
-      hoverColor: Colors.black26,
-      closeHoverColor: Colors.black,
-      selectedTabBackgroundColor: Colors.black26);
+      selectedTabIconColor: MyTheme.darkInk,
+      unSelectedTabIconColor: MyTheme.darkMuted,
+      selectedTextColor: MyTheme.darkInk,
+      unSelectedTextColor: MyTheme.darkMuted,
+      selectedIconColor: MyTheme.darkInk,
+      unSelectedIconColor: MyTheme.darkMuted,
+      dividerColor: MyTheme.darkOutline,
+      hoverColor: MyTheme.darkHover,
+      closeHoverColor: MyTheme.darkOutline,
+      selectedTabBackgroundColor: MyTheme.darkSurface);
 
   @override
   ThemeExtension<TabbarTheme> copyWith({
