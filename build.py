@@ -834,6 +834,10 @@ def build_flutter_dmg(version, features):
     system2(
         "cp target/release/liblibrustdesk.dylib target/release/librustdesk.dylib")
     os.chdir('flutter')
+    # A previous package build may have left an unsigned service inside the app.
+    service = Path(flutter_build_dir) / 'RustDesk.app/Contents/MacOS/service'
+    if service.exists():
+        service.unlink()
     # cargo builds a single-arch dylib for the host; restrict Xcode to the same arch
     # so the universal-by-default ARCHS_STANDARD doesn't try to link a missing slice.
     # FLUTTER_XCODE_* env vars are forwarded to xcodebuild as build settings.

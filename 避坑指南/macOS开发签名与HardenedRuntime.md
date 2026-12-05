@@ -17,3 +17,9 @@
 修复后，实际执行新应用 `--version` 返回 `1.5.5`，Mac 图形首页和 TCP 隧道页面已显示。DMG 只读挂载及 ZIP 解包后，全部 209 项文件/符号链接与暂存应用一致，挂载后的应用通过签名校验。
 
 本次包用于开发验证，未执行 Apple 公证。未修改系统签名策略、Gatekeeper 或隐私权限。
+
+## 增量构建失败并指向内嵌 service
+
+Xcode 报 `code object is not signed at all`，并指出 `RustDesk.app/Contents/MacOS/service`。上次构建在 Xcode 签名完成后把 Rust 服务复制进构建目录，打包脚本只给暂存应用签名，所以下次 Xcode 重新签名时会读到残留的未签名服务。
+
+`build_flutter_dmg` 在调用 Flutter 前移除构建目录中的旧服务，构建完成后再复制本次的服务。Intel macOS 14.8.9 增量构建成功，暂存应用通过 `codesign --verify --deep --strict`，应用启动输出 `1.5.5`，DMG 校验通过。
