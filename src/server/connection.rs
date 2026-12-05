@@ -414,7 +414,8 @@ pub struct Connection {
     server_audit_conn: String,
     server_audit_file: String,
     controlled_context: Option<ControlledContext>,
-    // Came in through the wireless display listener.
+    // Came in through the wireless display listener (computers only).
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     wireless_display_listener: bool,
     // Name of the virtual monitor created for this wireless display session.
     wireless_display: Option<String>,

@@ -11,6 +11,8 @@
 //!   (P2P first, relay last).
 //!
 //! Discovery packets are `MAGIC` followed by JSON and travel over UDP [`DISCOVERY_PORT`].
+// Phones compile only the receiver role; the computer-side helpers are unused there.
+#![cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 
 use hbb_common::{
     config::{Config, RENDEZVOUS_PORT},
