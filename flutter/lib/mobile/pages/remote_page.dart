@@ -72,6 +72,7 @@ class RemotePage extends StatefulWidget {
       {Key? key,
       required this.id,
       this.loginMethod = '',
+      this.lanEndpoint,
       this.password,
       this.isSharedPassword,
       this.forceRelay})
@@ -79,6 +80,7 @@ class RemotePage extends StatefulWidget {
 
   final String id;
   final String loginMethod;
+  final String? lanEndpoint;
   final String? password;
   final bool? isSharedPassword;
   final bool? forceRelay;
@@ -125,6 +127,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     gFFI.ffiModel.updateEventListener(sessionId, widget.id);
     gFFI.start(
       widget.id,
+      lanEndpoint: widget.lanEndpoint,
       loginMethod: widget.loginMethod,
       password: widget.password,
       isSharedPassword: widget.isSharedPassword,

@@ -30,6 +30,10 @@ class _Binding extends Fake implements RustdeskImpl {
   @override
   Future<List<String>> mainGetFav({dynamic hint}) async => favorites;
   @override
+  Future<String> mainGetPeerOption(
+          {required String id, required String key, dynamic hint}) async =>
+      '';
+  @override
   Future<void> mainStoreFav({required List<String> favs, dynamic hint}) async {
     favorites = favs;
   }
@@ -114,6 +118,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(binding.favorites, [id]);
     expect(find.byType(DeviceInputDialog), findsNothing);
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    expect(find.text('Connect via public server'), findsOneWidget);
+    await tester.tapAt(const Offset(790, 590));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('工作站'));
     await tester.pumpAndSettle();
     expect(find.text('Direct IP Access · 192.0.2.10:2888'), findsOneWidget);

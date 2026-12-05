@@ -1363,6 +1363,11 @@ Widget msgboxIcon(String type) {
 // title should be null
 Widget msgboxContent(String type, String title, String text) {
   String translateText(String text) {
+    const lanHint = '\n\nlan-peer-connect-tip';
+    if (text.endsWith(lanHint)) {
+      final cause = text.substring(0, text.length - lanHint.length);
+      return '${translateText(cause)}\n\n${translate('lan-peer-connect-tip')}';
+    }
     if (text.indexOf('Failed') == 0 && text.indexOf(': ') > 0) {
       List<String> words = text.split(': ');
       for (var i = 0; i < words.length; ++i) {
@@ -2765,6 +2770,7 @@ connect(BuildContext context, String id,
           MaterialPageRoute(
             builder: (BuildContext context) => RemotePage(
                 id: id,
+                lanEndpoint: lanEndpoint,
                 loginMethod: loginMethod,
                 password: password,
                 isSharedPassword: isSharedPassword,

@@ -2200,11 +2200,9 @@ pub async fn get_key(sync: bool) -> String {
 }
 
 pub async fn get_key_for_server(server: &str, sync: bool) -> String {
-    let key = crate::server_profiles::key_for_server(server);
-    if key.is_empty() {
-        get_key(sync).await
-    } else {
-        key
+    match crate::server_profiles::key_for_server(server) {
+        Some(key) => key,
+        None => get_key(sync).await,
     }
 }
 

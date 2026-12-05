@@ -5,7 +5,7 @@ use hbb_common::{
     tokio,
 };
 use serde_derive::{Deserialize, Serialize};
-use std::{process::Command, time::Instant};
+use std::{collections::HashMap, process::Command, time::Instant};
 
 pub const OPTION_SERVER_PROFILES: &str = "server-profiles";
 pub const OPTION_AUTO_SERVER_SWITCH_THRESHOLD_MS: &str = "auto-server-switch-threshold-ms";
@@ -173,23 +173,37 @@ fn legacy_profile_from_options() -> Option<ServerProfile> {
     })
 }
 
-fn sync_legacy_options(profiles: &[ServerProfile]) {
+fn apply_profile_options(options: &mut HashMap<String, String>, profiles: &[ServerProfile]) {
     let enabled = enabled_profiles_from(profiles);
     let servers = enabled
         .iter()
         .map(|profile| profile.id_server.clone())
         .collect::<Vec<_>>()
         .join(",");
-    Config::set_option("rendezvous-servers".to_owned(), servers);
-    if let Some(primary) = enabled.first() {
-        Config::set_option(
-            "custom-rendezvous-server".to_owned(),
-            primary.id_server.clone(),
-        );
-        Config::set_option("relay-server".to_owned(), primary.relay_server.clone());
-        Config::set_option("api-server".to_owned(), primary.api_server.clone());
-        Config::set_option("key".to_owned(), primary.key.clone());
+    let primary = enabled.first();
+    for (key, value) in [
+        ("rendezvous-servers", servers.as_str()),
+        (
+            "custom-rendezvous-server",
+            primary.map_or("", |p| p.id_server.as_str()),
+        ),
+        (
+            "relay-server",
+            primary.map_or("", |p| p.relay_server.as_str()),
+        ),
+        ("api-server", primary.map_or("", |p| p.api_server.as_str())),
+        ("key", primary.map_or("", |p| p.key.as_str())),
+    ] {
+        if value.is_empty() {
+            options.remove(key);
+        } else {
+            options.insert(key.to_owned(), value.to_owned());
+        }
     }
+    options.insert(OPTION_SERVER_PROFILES.to_owned(), encode_profiles(profiles));
+    options
+        .entry(OPTION_AUTO_SERVER_SWITCH_THRESHOLD_MS.to_owned())
+        .or_insert_with(|| DEFAULT_AUTO_SERVER_SWITCH_THRESHOLD_MS.to_string());
 }
 
 pub fn get_profiles() -> Vec<ServerProfile> {
@@ -203,35 +217,29 @@ pub fn get_profiles() -> Vec<ServerProfile> {
 }
 
 pub fn get_profiles_json() -> String {
-    let profiles = get_profiles();
-    if Config::get_option(OPTION_SERVER_PROFILES).trim().is_empty() && !profiles.is_empty() {
-        save_profiles(profiles.clone());
-    }
-    encode_profiles(&profiles)
+    encode_profiles(&get_profiles())
 }
 
 pub fn save_profiles(profiles: Vec<ServerProfile>) -> String {
     let profiles = sanitize_profiles(profiles);
-    let json = encode_profiles(&profiles);
-    Config::set_option(OPTION_SERVER_PROFILES.to_owned(), json.clone());
-    sync_legacy_options(&profiles);
-    ensure_default_threshold();
-    json
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let mut options = crate::ipc::get_options();
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let mut options = Config::get_options();
+    apply_profile_options(&mut options, &profiles);
+    #[cfg(target_os = "android")]
+    let _restart = crate::ipc::CheckIfRestart::new();
+    crate::ui_interface::set_options(options);
+    encode_profiles(&get_profiles())
 }
 
 pub fn save_profiles_json(json: &str) -> String {
-    save_profiles(decode_profiles(json))
-}
-
-pub fn ensure_default_threshold() {
-    if Config::get_option(OPTION_AUTO_SERVER_SWITCH_THRESHOLD_MS)
-        .trim()
-        .is_empty()
-    {
-        Config::set_option(
-            OPTION_AUTO_SERVER_SWITCH_THRESHOLD_MS.to_owned(),
-            DEFAULT_AUTO_SERVER_SWITCH_THRESHOLD_MS.to_string(),
-        );
+    match serde_json::from_str(json) {
+        Ok(profiles) => save_profiles(profiles),
+        Err(err) => {
+            hbb_common::log::error!("Invalid server profiles: {err}");
+            get_profiles_json()
+        }
     }
 }
 
@@ -255,31 +263,32 @@ fn endpoint_matches(configured: &str, endpoint: &str, default_port: i32) -> bool
         || check_port(configured, default_port) == check_port(endpoint, default_port)
 }
 
-pub fn key_for_server(server: &str) -> String {
+pub fn key_for_server(server: &str) -> Option<String> {
     key_for_server_from(&get_profiles(), server)
 }
 
-fn key_for_server_from(profiles: &[ServerProfile], server: &str) -> String {
+fn key_for_server_from(profiles: &[ServerProfile], server: &str) -> Option<String> {
     enabled_profiles_from(profiles)
         .into_iter()
-        .find(|profile| {
-            endpoint_matches(&profile.id_server, server, RENDEZVOUS_PORT)
-                || endpoint_matches(&profile.relay_server, server, RELAY_PORT)
+        .find(|profile| endpoint_matches(&profile.id_server, server, RENDEZVOUS_PORT))
+        .map(|profile| {
+            if profile.key.is_empty() {
+                hbb_common::config::RS_PUB_KEY.to_owned()
+            } else {
+                profile.key
+            }
         })
-        .map(|profile| profile.key)
-        .unwrap_or_default()
 }
 
-pub fn relay_for_server(server: &str) -> String {
+pub fn relay_for_server(server: &str) -> Option<String> {
     relay_for_server_from(&get_profiles(), server)
 }
 
-fn relay_for_server_from(profiles: &[ServerProfile], server: &str) -> String {
+fn relay_for_server_from(profiles: &[ServerProfile], server: &str) -> Option<String> {
     enabled_profiles_from(profiles)
         .into_iter()
         .find(|profile| endpoint_matches(&profile.id_server, server, RENDEZVOUS_PORT))
         .map(|profile| profile.relay_server)
-        .unwrap_or_default()
 }
 
 pub fn api_for_server(server: &str) -> String {
@@ -665,10 +674,52 @@ mod tests {
         assert_eq!(enabled[0].id_server, "b.example.test");
         assert_eq!(enabled[1].id_server, "a.example.test");
         assert_eq!(
-            relay_for_server_from(&profiles, "b.example.test"),
-            "relay-b.example.test"
+            relay_for_server_from(&profiles, "b.example.test").as_deref(),
+            Some("relay-b.example.test")
         );
-        assert_eq!(key_for_server_from(&profiles, "b.example.test"), "key-b");
+        assert_eq!(
+            key_for_server_from(&profiles, "b.example.test").as_deref(),
+            Some("key-b")
+        );
+        assert_eq!(
+            key_for_server_from(&profiles, "a.example.test:21116").as_deref(),
+            Some(hbb_common::config::RS_PUB_KEY)
+        );
+        assert_eq!(
+            relay_for_server_from(&profiles, "a.example.test:21116").as_deref(),
+            Some("")
+        );
+        assert_eq!(relay_for_server_from(&profiles, "other.example.test"), None);
+    }
+
+    #[test]
+    fn disabling_the_last_profile_restores_official_server_defaults() {
+        let mut profile = ServerProfile {
+            enabled: true,
+            id_server: "private.example.test".into(),
+            relay_server: "relay.example.test".into(),
+            key: "private-server-key".into(),
+            ..Default::default()
+        };
+        let mut options = HashMap::from([("unrelated".into(), "keep".into())]);
+        apply_profile_options(&mut options, std::slice::from_ref(&profile));
+        assert_eq!(options["custom-rendezvous-server"], profile.id_server);
+        profile.enabled = false;
+        apply_profile_options(&mut options, std::slice::from_ref(&profile));
+        for key in [
+            "rendezvous-servers",
+            "custom-rendezvous-server",
+            "relay-server",
+            "api-server",
+            "key",
+        ] {
+            assert!(!options.contains_key(key));
+        }
+        assert_eq!(options["unrelated"], "keep");
+        assert_eq!(
+            decode_profiles(&options[OPTION_SERVER_PROFILES]),
+            sanitize_profiles(vec![profile])
+        );
     }
 
     #[test]

@@ -36,6 +36,10 @@ pub(super) fn live_peers() -> LivePeers {
     LIVE_PEERS.read().unwrap().clone()
 }
 
+pub(super) fn is_online(id: &str) -> bool {
+    LIVE_PEERS.read().unwrap().contains_key(id)
+}
+
 #[cfg(not(target_os = "ios"))]
 fn device_name() -> String {
     let name = Config::get_option("lan-device-name");
@@ -315,19 +319,26 @@ fn wait_response(socket: UdpSocket, tx: mpsc::Sender<Reply>) -> ResultType<()> {
         if peer.cmd != "pong" {
             continue;
         }
-        if !crate::common::is_valid_untrusted_peer_id(&peer.id) {
+        // Discovery announces device IDs. Addresses and server-qualified IDs are
+        // explicit connection targets entered by the user.
+        if !crate::common::is_valid_untrusted_peer_id(&peer.id)
+            || peer.id.contains('@')
+            || crate::common::is_direct_ip_access(&peer.id)
+        {
             log::warn!(
                 "Ignoring LAN discovery response from {} with invalid peer id",
                 addr
             );
             continue;
         }
-        let endpoint = peer
-            .misc
-            .parse::<u16>()
-            .ok()
-            .filter(|port| *port != 0)
-            .map(|port| SocketAddr::new(addr.ip(), port));
+        // Official clients omit the port even when their direct listener is enabled.
+        // Our clients explicitly advertise zero when they have no listener.
+        let port = if peer.misc.is_empty() {
+            Some((config::RELAY_PORT + 1) as u16)
+        } else {
+            peer.misc.parse::<u16>().ok().filter(|port| *port != 0)
+        };
+        let endpoint = port.map(|port| SocketAddr::new(addr.ip(), port));
         tx.send(Reply {
             endpoint,
             peer: config::DiscoveryPeer {
@@ -357,6 +368,34 @@ fn spawn_wait_responses(sockets: Vec<UdpSocket>) -> mpsc::Receiver<Reply> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn official_discovery_uses_default_port_and_explicit_zero_disables_direct_access() -> ResultType<()> {
+        let receiver = UdpSocket::bind("127.0.0.1:0")?;
+        let peer_socket = UdpSocket::bind("127.0.0.1:0")?;
+        for (id, misc) in [
+            ("123456789", ""),
+            ("123456790", "0"),
+            ("123456791", "opaque"),
+            ("127.0.0.2", ""),
+            ("123456792@public", ""),
+        ] {
+            let mut message = Message::new();
+            message.set_peer_discovery(PeerDiscovery {
+                cmd: "pong".into(),
+                id: id.into(),
+                misc: misc.into(),
+                ..Default::default()
+            });
+            peer_socket.send_to(&message.write_to_bytes()?, receiver.local_addr()?)?;
+        }
+        let (_, online) = collect_peers(spawn_wait_responses(vec![receiver]));
+        assert_eq!(online.len(), 3);
+        assert_eq!(online["123456789"], Some("127.0.0.1:21118".parse()?));
+        assert_eq!(online["123456790"], None);
+        assert_eq!(online["123456791"], None);
+        Ok(())
+    }
 
     #[test]
     fn udp_discovery_updates_one_card_and_keeps_last_address_offline() -> ResultType<()> {

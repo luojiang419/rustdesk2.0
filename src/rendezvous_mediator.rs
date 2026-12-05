@@ -757,9 +757,9 @@ impl RendezvousMediator {
         // exchange loses the answer, not the relay: the response goes without it, on a fresh
         // socket since the failed exchange may have consumed a message on this one, and the
         // controller falls back to its other transports.
+        let key = crate::get_key_for_server(&self.host, true).await;
         let mut webrtc_sdp_answer = webrtc_sdp_answer;
         if !webrtc_sdp_answer.is_empty() {
-            let key = crate::get_key(true).await;
             if let Err(err) = crate::secure_tcp_required(&mut socket, &key).await {
                 log::warn!("relaying without the WebRTC answer, it cannot be encrypted: {err}");
                 webrtc_sdp_answer = String::new();
@@ -785,6 +785,7 @@ impl RendezvousMediator {
         crate::create_relay_connection(
             server,
             relay_server,
+            key,
             uuid,
             peer_addr,
             secure,
@@ -975,7 +976,7 @@ impl RendezvousMediator {
                 // trickle, and TCP reliability replaces the old 400ms duplicate re-send
                 // (the controller keeps its own re-send for the server->peer UDP downlink).
                 let mut conn = None;
-                let key = crate::get_key(true).await;
+                let key = crate::get_key_for_server(&host, true).await;
                 while let Some(candidate) = local_ice_rx.recv().await {
                     let mut msg = Message::new();
                     msg.set_ice_candidate(IceCandidate {
@@ -1205,7 +1206,8 @@ impl RendezvousMediator {
             let mut socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
             // The answer goes out only on a channel that is actually encrypted; otherwise this
             // WebRTC attempt is abandoned and the controller falls back to its other transports.
-            crate::secure_tcp_required(&mut socket, &crate::get_key(true).await).await?;
+            let key = crate::get_key_for_server(&self.host, true).await;
+            crate::secure_tcp_required(&mut socket, &key).await?;
             socket.send(&msg_out).await?;
             return Ok(());
         }
@@ -1366,10 +1368,8 @@ impl RendezvousMediator {
     }
 
     fn get_relay_server(&self, provided_by_rendezvous_server: String) -> String {
-        let mut relay_server = crate::server_profiles::relay_for_server(&self.host);
-        if relay_server.is_empty() {
-            relay_server = Config::get_option("relay-server");
-        }
+        let mut relay_server = crate::server_profiles::relay_for_server(&self.host)
+            .unwrap_or_else(|| Config::get_option("relay-server"));
         if relay_server.is_empty() {
             relay_server = provided_by_rendezvous_server;
         }

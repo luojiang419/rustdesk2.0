@@ -436,14 +436,6 @@ impl Client {
         if config::is_incoming_only() && !is_switch_sides_back(conn_type, &interface).await {
             bail!("Incoming only mode");
         }
-        // A card can supply the current LAN route while authentication and history use the peer ID.
-        let lan_endpoint = interface.get_lch().read().unwrap().lan_endpoint;
-        if let Some(addr) = lan_endpoint.filter(|_| !interface.is_force_relay()) {
-            match connect_tcp_local(addr, None, CONNECT_TIMEOUT).await {
-                Ok(stream) => return Ok(((stream, true, None, None, "TCP"), (0, String::new()), false)),
-                Err(err) => log::debug!("LAN connection to {addr} failed, trying rendezvous: {err}"),
-            }
-        }
         // to-do: remember the port for each peer, so that we can retry easier
         if hbb_common::is_ip_str(peer) {
             return Ok((
@@ -474,7 +466,24 @@ impl Client {
             ));
         }
 
-        let other_server = interface.get_lch().read().unwrap().other_server.clone();
+        let (other_server, lan_endpoint) = {
+            let lch = interface.get_lch();
+            let lc = lch.read().unwrap();
+            (lc.other_server.clone(), lc.lan_endpoint)
+        };
+        // A discovered route is a candidate for a plain ID. Explicit addresses,
+        // server selection and relay policy take precedence.
+        if let Some(addr) =
+            lan_endpoint.filter(|_| other_server.is_none() && !interface.is_force_relay())
+        {
+            // A firewall may silently drop the connection; keep the ID fallback responsive.
+            match connect_tcp_local(addr, None, 3_000).await {
+                Ok(stream) => {
+                    return Ok(((stream, true, None, None, "TCP"), (0, String::new()), false));
+                }
+                Err(err) => log::debug!("LAN connection to {addr} failed, trying rendezvous: {err}"),
+            }
+        }
         let (peer, other_server, key, token) = if let Some((a, b, c)) = other_server.as_ref() {
             (a.as_ref(), b.as_ref(), c.as_ref(), "")
         } else {
@@ -849,9 +858,11 @@ impl Client {
         } else if !contained {
             crate::refresh_rendezvous_server();
         }
-        let profile_key = crate::server_profiles::key_for_server(&rendezvous_server);
-        if !profile_key.is_empty() {
-            key = profile_key;
+        // A qualified peer ID supplies its own trust key (including the official @public key).
+        if interface.get_lch().read().unwrap().other_server.is_none() || key.is_empty() {
+            if let Some(profile_key) = crate::server_profiles::key_for_server(&rendezvous_server) {
+                key = profile_key;
+            }
         }
         log::info!("rendezvous server: {}", rendezvous_server);
         let mut socket = socket?;
@@ -5004,11 +5015,15 @@ pub trait Interface: Send + Clone + 'static + Sized {
 
     fn on_establish_connection_error(&self, err: String) {
         let title = "Connection Error";
-        let text = err.to_string();
         let lch = self.get_lch();
-        let (is_restarting, direct, received) = {
+        let (is_restarting, direct, received, show_lan_hint) = {
             let lc = lch.read().unwrap();
-            (lc.is_restarting_remote_device(), lc.direct, lc.received)
+            let show_lan_hint = cfg!(feature = "flutter")
+                && lc.other_server.is_none()
+                && (matches!(err.as_str(), "ID does not exist" | "Remote desktop is offline")
+                    || err.starts_with("Failed to connect"))
+                && (lc.lan_endpoint.is_some() || crate::lan::is_online(&lc.id));
+            (lc.is_restarting_remote_device(), lc.direct, lc.received, show_lan_hint)
         };
         if is_restarting {
             log::info!("Restart remote device, suppress connection error: {err}");
@@ -5036,6 +5051,11 @@ pub trait Interface: Send + Clone + 'static + Sized {
         }
 
         // relay-hint
+        let text = if show_lan_hint {
+            format!("{err}\n\nlan-peer-connect-tip")
+        } else {
+            err
+        };
         if cfg!(feature = "flutter") && relay_hint {
             self.msgbox(relay_hint_type, title, &text, "");
         } else {

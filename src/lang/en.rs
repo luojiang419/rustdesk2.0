@@ -112,6 +112,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Unlock Security Settings", "Unlock security settings"),
         ("Unlock Network Settings", "Unlock network settings"),
         ("Direct IP Access", "Direct IP access"),
+        ("lan-peer-connect-tip", "For an ID connection, both devices must use the same reachable ID server. If the remote device uses the official public server, choose “Connect via public server” from its LAN card menu. For direct access, enable direct IP access on the remote device and allow its TCP port through the firewall. For a custom port, enter IP:port."),
         ("Audio Input Device", "Audio input device"),
         ("Use IP Whitelisting", "Use IP whitelisting"),
         ("Pin Toolbar", "Pin toolbar"),

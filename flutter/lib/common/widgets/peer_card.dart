@@ -695,6 +695,16 @@ abstract class BasePeerCard extends StatelessWidget {
       BuildContext context) async {
     final List<MenuEntryBase<String>> menuItems = [
       _connectAction(context),
+      if (tab == PeerTabIndex.lan && peer.lanOnline == true && !isWeb)
+        MenuEntryButton<String>(
+          childBuilder: (style) =>
+              Text(translate('Connect via public server'), style: style),
+          proc: () => connect(context, '${peer.id}@public',
+              forceRelay:
+                  mainGetPeerBoolOptionSync(peer.id, kOptionForceAlwaysRelay)),
+          padding: menuPadding,
+          dismissOnClicked: true,
+        ),
       _transferFileAction(context),
       _viewCameraAction(context),
       _terminalAction(context),
@@ -1716,6 +1726,7 @@ void connectInPeerTab(BuildContext context, Peer peer, PeerTabIndex tab,
     }
   }
   connect(context, peer.id,
+      lanEndpoint: peer.lanEndpoint,
       loginMethod: loginMethod,
       password: password,
       isSharedPassword: isSharedPassword,

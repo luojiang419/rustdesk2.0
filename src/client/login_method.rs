@@ -102,6 +102,76 @@ mod tests {
         Ok(())
     }
 
+    // Run against an isolated official desktop with a virtual display, forwarded to localhost.
+    #[tokio::test]
+    #[ignore = "requires a running official RustDesk test peer"]
+    async fn official_desktop_accepts_lan_login_and_delivers_video() -> hbb_common::ResultType<()> {
+        use base::message_proto::message;
+        use hbb_common::anyhow::{anyhow, bail, ensure};
+        use std::{env, net::SocketAddr, time::Duration};
+
+        let port = env::var("RUSTDESK_INTEROP_PORT")?.parse::<u16>()?;
+        let id = env::var("RUSTDESK_INTEROP_ID")?;
+        let password = env::var("RUSTDESK_INTEROP_PASSWORD")?;
+        ensure!(!password.is_empty(), "fixture needs a password");
+        let endpoint = SocketAddr::from(([127, 0, 0, 1], port));
+        let session = Session::<FlutterHandler>::default();
+        session.lc.write().unwrap().id = id;
+        // Use only the loopback fixture, even if its server is down.
+        let socket = tokio::net::TcpStream::connect(endpoint).await?;
+        let mut stream = Stream::Tcp(FramedStream::from(socket, endpoint));
+        tokio::time::timeout(Duration::from_secs(30), async {
+            let mut logged_in = false;
+            loop {
+                let bytes = stream
+                    .next()
+                    .await
+                    .ok_or_else(|| anyhow!("peer closed"))??;
+                match Message::parse_from_bytes(&bytes)?.union {
+                    Some(message::Union::Hash(hash)) => {
+                        ensure!(
+                            client::handle_hash(
+                                session.lc.clone(),
+                                &password,
+                                hash,
+                                &session,
+                                &mut Default::default(),
+                                &mut stream
+                            )
+                            .await
+                        );
+                    }
+                    Some(message::Union::LoginResponse(response)) => {
+                        ensure!(
+                            response.has_peer_info(),
+                            "login failed: {}",
+                            response.error()
+                        );
+                        let peer = response.peer_info();
+                        ensure!(!peer.displays.is_empty(), "peer has no test display");
+                        println!(
+                            "Logged in to official {} {}, {} display(s)",
+                            peer.platform,
+                            peer.version,
+                            peer.displays.len()
+                        );
+                        logged_in = true;
+                    }
+                    Some(message::Union::VideoFrame(frame)) => {
+                        ensure!(logged_in && frame.union.is_some());
+                        println!("Received a video frame from display {}", frame.display);
+                        return Ok(());
+                    }
+                    Some(message::Union::Misc(misc)) if misc.has_close_reason() => {
+                        bail!("peer disconnected: {}", misc.close_reason());
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await?
+    }
+
     #[test]
     fn session_creation_initializes_login_method() {
         let remote_id = hbb_common::config::LocalConfig::get_remote_id();

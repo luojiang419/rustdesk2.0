@@ -134,6 +134,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Insert Lock", "锁定远程电脑"),
         ("Refresh", "刷新画面"),
         ("ID does not exist", "ID 不存在"),
+        ("lan-peer-connect-tip", "使用 ID 连接需要两端能访问同一 ID 服务器。如果对端使用官方公共服务器，请在局域网设备卡片菜单选“通过官方公共服务器连接”。如需直连，请在对端开启“允许 IP 直接访问”并放行对应 TCP 端口。自定义端口可输入 IP:端口 连接。"),
+        ("Connect via public server", "通过官方公共服务器连接"),
         ("Failed to connect to rendezvous server", "连接注册服务器失败"),
         ("Please try later", "请稍后再试"),
         ("Remote desktop is offline", "远程电脑处于离线状态"),
