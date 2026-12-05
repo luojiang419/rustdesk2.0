@@ -96,6 +96,7 @@ class _WirelessDisplayReceiverPageState
     final res =
         await bind.mainGetCommon(key: 'wireless-display:receiver-start:$args');
     _apply(res);
+    if (!mounted || res.startsWith('error:')) return;
     _timer = Timer.periodic(const Duration(seconds: 1), (_) async {
       final res = await bind.mainGetCommon(key: 'wireless-display:receiver-poll');
       _apply(res);

@@ -84,14 +84,16 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
           page: TcpTunnelPage(
               key: const ValueKey(kTabLabelTcpTunnelPage),
               model: tunnelModel)));
-      tabController.add(TabInfo(
-          key: kTabLabelWirelessDisplayPage,
-          label: kTabLabelWirelessDisplayPage,
-          selectedIcon: Icons.cast_connected,
-          unselectedIcon: Icons.cast_connected_outlined,
-          closable: false,
-          page: const WirelessDisplayPage(
-              key: ValueKey(kTabLabelWirelessDisplayPage))));
+      if (isMacOS) {
+        tabController.add(TabInfo(
+            key: kTabLabelWirelessDisplayPage,
+            label: kTabLabelWirelessDisplayPage,
+            selectedIcon: Icons.cast_connected,
+            unselectedIcon: Icons.cast_connected_outlined,
+            closable: false,
+            page: const WirelessDisplayPage(
+                key: ValueKey(kTabLabelWirelessDisplayPage))));
+      }
       tabController.jumpToByKey(kTabLabelHomePage);
     }
     if (bind.isIncomingOnly()) {
@@ -113,8 +115,9 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!bind.isIncomingOnly()) {
         tunnelModel.restore();
-        // Keeps this computer discoverable for phones when wireless display is on.
-        bind.mainGetCommon(key: 'wireless-display:desktop-start');
+        if (isMacOS) {
+          bind.mainGetCommon(key: 'wireless-display:desktop-start');
+        }
       }
     });
     // HardwareKeyboard.instance.addHandler(_handleKeyEvent);

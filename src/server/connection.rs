@@ -2207,12 +2207,15 @@ impl Connection {
                         self.retina.set_displays(&displays);
                     }
                     // A separate primary lookup here could race with display hot-plug.
-                    self.display_idx = primary_display_idx;
-                    if let Some(name) = self.wireless_display.as_ref() {
-                        if let Some(idx) = displays.iter().position(|d| &d.name == name) {
-                            self.display_idx = idx;
-                        }
-                    }
+                    self.display_idx = if let Some(name) = self.wireless_display.as_ref() {
+                        let Some(idx) = displays.iter().position(|d| &d.name == name) else {
+                            self.send_login_error("Wireless display is unavailable").await;
+                            return false;
+                        };
+                        idx
+                    } else {
+                        primary_display_idx
+                    };
                     pi.displays = displays;
                     pi.current_display = self.display_idx as _;
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -2633,8 +2636,9 @@ impl Connection {
         self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::TemporaryPassword);
         // The code proves presence at this computer; no second factor on top of it.
         self.require_2fa = None;
-        // Phones send their real size right after login; this default fits most of them.
-        let name = match wd::plug_in(self.inner.id(), 2400, 1080) {
+        // The phone requests its exact size after receiving the first frame.
+        let (width, height) = (2400, 1080);
+        let name = match wd::plug_in(self.inner.id(), width, height) {
             Ok(name) => name,
             Err(err) => {
                 log::error!("wireless display: {}", err);
@@ -2643,15 +2647,24 @@ impl Connection {
                 return Some(false);
             }
         };
-        // The monitor shows up asynchronously; wait so the login peer info already lists it.
-        for _ in 0..30 {
-            let present = display_service::try_get_displays()
-                .map(|all| all.iter().any(|d| d.name() == name))
-                .unwrap_or(false);
-            if present {
-                break;
+        // WindowServer exposes the display before its initial mode is ready.
+        let ready = hbb_common::timeout(5000, async {
+            loop {
+                if display_service::try_get_displays().is_ok_and(|all| {
+                    all.iter().any(|d| {
+                        let size = (d.width() as u32, d.height() as u32);
+                        d.name() == name && (size == (width, height) || size == (width / 2, height / 2))
+                    })
+                }) {
+                    break;
+                }
+                sleep(0.1).await;
             }
-            sleep(0.1).await;
+        })
+        .await;
+        if ready.is_err() {
+            self.send_login_error("Wireless display did not become ready").await;
+            return Some(false);
         }
         self.wireless_display = Some(name);
         if !self.send_logon_response_and_keep_alive().await {
@@ -2659,7 +2672,7 @@ impl Connection {
         }
         self.try_start_cm(my_id.to_owned(), my_name.to_owned(), self.authorized);
         Some(true)
-        }
+    }
 
     fn is_recent_session(&mut self, tfa: bool) -> bool {
         SESSIONS

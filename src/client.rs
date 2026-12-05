@@ -459,11 +459,11 @@ impl Client {
         };
         // A computer seen by wireless display discovery is dialed on the LAN first, so a
         // phone next to it never goes through the relay.
-        if other_server.is_none() && !interface.is_force_relay() {
-            if let Some(target) = crate::wireless_display::lan_target(peer) {
-                if let Some((conn, pk)) = Self::connect_wireless_display_lan(peer, &target).await {
-                    return Ok(((conn, true, Some(pk), None, "TCP"), (0, "".to_owned()), false));
-                }
+        if let Some(target) = crate::wireless_display::take_lan_target(peer)
+            .filter(|_| other_server.is_none() && !interface.is_force_relay())
+        {
+            if let Some((conn, pk)) = Self::connect_wireless_display_lan(peer, &target).await {
+                return Ok(((conn, true, Some(pk), None, "TCP"), (0, "".to_owned()), false));
             }
         }
         // A discovered route is a candidate for a plain ID. Explicit addresses,

@@ -56,6 +56,7 @@ pub struct DesktopInfo {
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct PhoneInfo {
+    #[serde(default)]
     pub id: String,
     pub name: String,
     pub width: u32,
@@ -276,16 +277,14 @@ pub mod desktop {
 
     /// Starts announcing this computer and collecting phones. Idempotent.
     pub fn start() -> ResultType<()> {
-        if STATE.lock().unwrap().worker.is_some() {
+        let mut state = STATE.lock().unwrap();
+        if state.worker.is_some() {
             return Ok(());
         }
         let socket = Arc::new(bind_discovery_socket()?);
         let stop = Arc::new(AtomicBool::new(false));
-        {
-            let mut state = STATE.lock().unwrap();
-            state.worker = Some(Worker { stop: stop.clone() });
-            state.socket = Some(socket.clone());
-        }
+        state.worker = Some(Worker { stop: stop.clone() });
+        state.socket = Some(socket.clone());
         std::thread::spawn(move || run(socket, stop));
         log::info!("wireless display: desktop discovery started");
         Ok(())
@@ -563,8 +562,8 @@ fn clear_lan_target(desktop_id: &str) {
     LAN_TARGETS.lock().unwrap().remove(desktop_id);
 }
 
-pub fn lan_target(peer_id: &str) -> Option<LanTarget> {
-    LAN_TARGETS.lock().unwrap().get(peer_id).cloned()
+pub fn take_lan_target(peer_id: &str) -> Option<LanTarget> {
+    LAN_TARGETS.lock().unwrap().remove(peer_id)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -593,12 +592,16 @@ pub mod server {
         static ref DISPLAYS: Mutex<Vec<VirtualDisplay>> = Default::default();
     }
 
-    fn active_code() -> Option<String> {
-        if !option2bool(OPTION_ENABLED, &Config::get_option(OPTION_ENABLED)) {
+    fn is_enabled() -> bool {
+        Config::get_option(OPTION_ENABLED) == "Y"
+    }
+
+    fn active_code(state: &CodeState) -> Option<String> {
+        if !is_enabled() {
             return None;
         }
         let (code, expiry) = parse_code(&Config::get_option(OPTION_CODE))?;
-        if expiry <= now_secs() || CODE.lock().unwrap().used.contains(&code) {
+        if expiry <= now_secs() || state.used.contains(&code) {
             return None;
         }
         Some(code)
@@ -616,22 +619,23 @@ pub mod server {
 
     /// Consumes the link code if `matches` accepts it. One code admits one session.
     pub fn take_code_if(matches: impl Fn(&str) -> bool) -> bool {
-        let Some(code) = active_code() else {
+        let mut state = CODE.lock().unwrap();
+        let Some(code) = active_code(&state) else {
             return false;
         };
         if !matches(&code) {
             return false;
         }
-        retire(&mut CODE.lock().unwrap(), code);
+        retire(&mut state, code);
         true
     }
 
     /// A wrong code on the wireless listener; the code is burned after a few attempts.
     pub fn record_listener_failure() {
-        let Some(code) = active_code() else {
+        let mut state = CODE.lock().unwrap();
+        let Some(code) = active_code(&state) else {
             return;
         };
-        let mut state = CODE.lock().unwrap();
         state.listener_failures += 1;
         if state.listener_failures >= MAX_LISTENER_FAILURES {
             log::warn!("wireless display: too many wrong link codes, code retired");
@@ -644,7 +648,7 @@ pub mod server {
     pub async fn listen(server: ServerPtr) {
         let mut listener: Option<hbb_common::tokio::net::TcpListener> = None;
         loop {
-            let enabled = option2bool(OPTION_ENABLED, &Config::get_option(OPTION_ENABLED))
+            let enabled = is_enabled()
                 && !option2bool("stop-service", &Config::get_option("stop-service"));
             if !enabled {
                 if listener.take().is_some() {
@@ -847,6 +851,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn receiver_start_accepts_screen_info_without_device_id() {
+        let phone: PhoneInfo =
+            serde_json::from_str(r#"{"name":"Phone","width":1920,"height":1080}"#).unwrap();
+        assert!(phone.id.is_empty());
+        assert_eq!(phone.name, "Phone");
+        assert_eq!((phone.width, phone.height), (1920, 1080));
+    }
+
+    #[test]
     fn packet_round_trip() {
         let p = Packet::Invite {
             desktop: DesktopInfo {
@@ -888,10 +901,11 @@ mod tests {
             ..Default::default()
         };
         set_lan_target(&d);
-        let t = lan_target("wd-test-1").unwrap();
+        let t = take_lan_target("wd-test-1").unwrap();
         assert_eq!(t.addrs, vec!["192.168.1.5:21121".parse().unwrap()]);
+        assert!(take_lan_target("wd-test-1").is_none());
         d.pk = crate::encode64([7u8; 5]);
         set_lan_target(&d);
-        assert!(lan_target("wd-test-1").is_none());
+        assert!(take_lan_target("wd-test-1").is_none());
     }
 }
