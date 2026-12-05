@@ -17,8 +17,12 @@ struct StoredPassword {
 }
 
 lazy_static::lazy_static! {
-    static ref PASSWORD: RwLock<String> =
-        RwLock::new(load_remote_code(&Config::path(FILE_NAME)));
+    static ref PASSWORD: RwLock<String> = RwLock::new(
+        load_remote_code(&Config::path(FILE_NAME)).unwrap_or_else(|error| {
+            log::error!("Failed to initialize the remote code: {error}");
+            String::new()
+        })
+    );
 }
 
 fn load(path: &Path) -> ResultType<String> {
@@ -42,20 +46,18 @@ fn save(path: &Path, password: &str) -> ResultType<()> {
     )
 }
 
-fn load_remote_code(path: &Path) -> String {
+fn load_remote_code(path: &Path) -> ResultType<String> {
     match load(path) {
-        Ok(password) => password,
+        Ok(password) if !password.is_empty() => return Ok(password),
+        Ok(_) => {}
         Err(error)
             if error.downcast_ref::<std::io::Error>().map(|e| e.kind())
-                == Some(ErrorKind::NotFound) =>
-        {
-            String::new()
-        }
-        Err(error) => {
-            log::error!("Failed to read the temporary password: {error}");
-            String::new()
-        }
+                == Some(ErrorKind::NotFound) => {}
+        Err(error) => return Err(error),
     }
+    let password = Config::get_auto_numeric_password(6);
+    save(path, &password)?;
+    Ok(password)
 }
 
 pub fn temporary_password() -> String {
@@ -81,15 +83,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn remote_code_is_created_only_by_a_manual_save() -> ResultType<()> {
+    fn remote_code_is_generated_once_then_preserves_user_edits() -> ResultType<()> {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let path = dir.join(FILE_NAME);
-        assert!(load_remote_code(&path).is_empty());
-        assert!(!path.exists());
+        let first = load_remote_code(&path)?;
+        assert_eq!(first.len(), 6);
+        assert!(first.bytes().all(|b| b.is_ascii_digit()));
+        assert_eq!(load_remote_code(&path)?, first);
         assert!(set_remote_code(String::new()).is_err());
-        for code in ["1234", "  自定义远程码  "] {
+        for code in ["1", "1234", "  自定义远程码  "] {
             save(&path, code)?;
-            assert_eq!(load_remote_code(&path), code);
+            assert_eq!(load_remote_code(&path)?, code);
             assert!(!std::fs::read_to_string(&path)?.contains(&format!("\"{code}\"")));
         }
         std::fs::remove_file(path)?;

@@ -28,30 +28,21 @@ class _RemoteCodeFieldState extends State<RemoteCodeField> {
   bool _saving = false;
   bool _saveFailed = false;
 
-  String get _displayCode =>
-      _confirmed.isEmpty && widget.editable ? '1234' : _confirmed;
-
   @override
   void initState() {
     super.initState();
     _confirmed = widget.code;
-    _controller = TextEditingController(text: _displayCode);
+    _controller = TextEditingController(text: _confirmed);
     _focus.addListener(_onFocusChange);
   }
 
   @override
   void didUpdateWidget(RemoteCodeField oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_saving) return;
-    if (widget.code == oldWidget.code &&
-        widget.editable == oldWidget.editable) {
-      return;
-    }
-    final oldDisplay =
-        _confirmed.isEmpty && oldWidget.editable ? '1234' : _confirmed;
-    final followsSavedCode = _controller.text == oldDisplay;
+    if (_saving || widget.code == oldWidget.code) return;
+    final followsSavedCode = _controller.text == _confirmed;
     _confirmed = widget.code;
-    if (followsSavedCode) _showCode(_displayCode);
+    if (followsSavedCode) _showCode(_confirmed);
   }
 
   void _showCode(String code) {
@@ -64,8 +55,8 @@ class _RemoteCodeFieldState extends State<RemoteCodeField> {
   void _onFocusChange() {
     if (_focus.hasFocus) return;
     if (_controller.text.isEmpty) {
-      _showCode(_displayCode);
-    } else if (_confirmed.isNotEmpty) {
+      _showCode(_confirmed);
+    } else {
       unawaited(_save());
     }
   }
@@ -73,7 +64,7 @@ class _RemoteCodeFieldState extends State<RemoteCodeField> {
   void _scheduleSave(String value) {
     _debounce?.cancel();
     if (_saveFailed) setState(() => _saveFailed = false);
-    if (_confirmed.isEmpty || value.isEmpty || value == _confirmed) return;
+    if (value.isEmpty || value == _confirmed) return;
     _debounce = Timer(const Duration(milliseconds: 350), _save);
   }
 
@@ -125,13 +116,6 @@ class _RemoteCodeFieldState extends State<RemoteCodeField> {
         labelText: translate('Remote Code'),
         floatingLabelBehavior: FloatingLabelBehavior.always,
         errorText: _saveFailed ? translate('Failed to save remote code') : null,
-        suffixIcon: widget.editable && _confirmed.isEmpty
-            ? IconButton(
-                tooltip: translate('Save'),
-                onPressed: _saving ? null : _save,
-                icon: const Icon(Icons.check, size: 20),
-              )
-            : null,
       ),
     );
   }

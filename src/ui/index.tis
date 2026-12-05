@@ -992,9 +992,8 @@ function watch_screen_recording() {
 
 class PasswordEyeArea : Reactor.Component {
     render() {
-        var code = (password_cache[0] || disable_settings) ? password_cache[0] : "1234";
         return <div .eye-area style="width: *">
-            <input|text @{this.input} readonly={disable_settings} value={code} />
+            <input|text @{this.input} readonly={disable_settings} value={password_cache[0]} />
             {!disable_settings && <button #save-code>{translate("Save")}</button>}
         </div>;
     }

@@ -130,19 +130,14 @@ void main() {
     expect(find.text('old-code'), findsOneWidget);
   });
 
-  testWidgets('1234 is prefilled and saved only on confirmation',
+  testWidgets('first launch shows only the active code from the host',
       (tester) async {
     await openRemoteCodeField(tester, code: '');
-    expect(find.text('1234'), findsOneWidget);
-    expect(find.byIcon(Icons.refresh), findsNothing);
-    await tester.tap(find.byType(TextField));
-    FocusManager.instance.primaryFocus?.unfocus();
-    await tester.pumpAndSettle();
-    expect(binding.savedCode, isNull);
-    await tester.tap(find.byTooltip('Save'));
-    await tester.pumpAndSettle();
-    expect(binding.savedCode, '1234');
+    expect(find.text('1234'), findsNothing);
+    await openRemoteCodeField(tester, code: '042619');
+    expect(find.text('042619'), findsOneWidget);
     expect(find.byTooltip('Save'), findsNothing);
+    expect(binding.savedCode, isNull);
   });
 
   testWidgets('a new device can save a manually entered first code',
@@ -150,8 +145,6 @@ void main() {
     await openRemoteCodeField(tester, code: '');
     await tester.enterText(find.byType(TextField), 'my-code');
     await tester.pump(const Duration(milliseconds: 400));
-    expect(binding.savedCode, isNull);
-    await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();
     expect(binding.savedCode, 'my-code');
   });
