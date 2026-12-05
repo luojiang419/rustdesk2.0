@@ -17,6 +17,7 @@ import '../../consts.dart';
 import '../../models/model.dart';
 import '../../models/platform_model.dart';
 import 'home_page.dart';
+import 'wireless_display_receiver_page.dart';
 
 /// Connection page for connecting to a remote peer.
 class ConnectionPage extends StatefulWidget implements PageShape {
@@ -87,6 +88,7 @@ class _ConnectionPageState extends State<ConnectionPage> {
           if (!bind.isCustomClient() && !isIOS)
             Obx(() => _buildUpdateUI(stateGlobal.updateUrl.value)),
           _buildRemoteIDTextField(),
+          if (!isWeb) _buildWirelessDisplayEntry(),
         ])),
         SliverFillRemaining(
           hasScrollBody: true,
@@ -94,6 +96,23 @@ class _ConnectionPageState extends State<ConnectionPage> {
         )
       ],
     ).marginOnly(top: 2, left: 10, right: 10);
+  }
+
+  Widget _buildWirelessDisplayEntry() {
+    final theme = Theme.of(context);
+    return Card(
+      margin: const EdgeInsets.only(top: 8, bottom: 4),
+      child: ListTile(
+        leading: Icon(Icons.cast_connected, color: theme.colorScheme.primary),
+        title: const Text('无线副屏'),
+        subtitle: const Text('把本机作为电脑的扩展屏幕，支持触屏操作'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+                builder: (_) => const WirelessDisplayReceiverPage())),
+      ),
+    );
   }
 
   /// Callback for the connect button.

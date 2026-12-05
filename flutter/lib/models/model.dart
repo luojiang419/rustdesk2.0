@@ -117,6 +117,9 @@ class FfiModel with ChangeNotifier {
   bool? _secure;
   bool? _direct;
   bool _touchMode = false;
+  /// This phone is acting as a wireless display of the peer: touch maps to the
+  /// virtual monitor 1:1, two fingers scroll and the canvas never zooms.
+  bool wirelessDisplay = false;
   late VirtualMouseMode virtualMouseMode;
   Timer? _timer;
   Timer? _restartReconnectDelayTimer;
@@ -1390,7 +1393,7 @@ class FfiModel with ChangeNotifier {
     }
 
     final connType = parent.target?.connType;
-    if (isPeerAndroid) {
+    if (isPeerAndroid || wirelessDisplay) {
       _touchMode = true;
     } else {
       // `kOptionTouchMode` is originally peer option, but it is moved to local option later.

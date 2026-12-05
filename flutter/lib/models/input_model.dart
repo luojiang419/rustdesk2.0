@@ -446,6 +446,7 @@ class InputModel {
   int _trackpadSpeed = kDefaultTrackpadSpeed;
   double _trackpadSpeedInner = kDefaultTrackpadSpeed / 100.0;
   var _trackpadScrollUnsent = Offset.zero;
+  var _wirelessScrollUnsent = Offset.zero;
 
   // Mobile relative mouse delta accumulators (for slow/fine movements).
   double _mobileDeltaRemainderX = 0.0;
@@ -1694,6 +1695,22 @@ class InputModel {
             sessionId: sessionId,
             msg: '{"type": "trackpad", "x": "$x", "y": "$y"}');
       }
+    }
+  }
+
+  /// Wireless display: two fingers scroll the content under them, as on a
+  /// touch screen. [delta] is finger movement in canvas pixels.
+  Future<void> wirelessDisplayScroll(Offset delta) async {
+    if (isViewOnly || isViewCamera) return;
+    final scale = parent.target?.canvasModel.scale ?? 1.0;
+    _wirelessScrollUnsent += _filterTrackpadDeltaAxis(delta / scale);
+    final x = _wirelessScrollUnsent.dx.truncate();
+    final y = _wirelessScrollUnsent.dy.truncate();
+    _wirelessScrollUnsent -= Offset(x.toDouble(), y.toDouble());
+    if (x != 0 || y != 0) {
+      await bind.sessionSendMouse(
+          sessionId: sessionId,
+          msg: '{"type": "trackpad", "x": "$x", "y": "$y"}');
     }
   }
 

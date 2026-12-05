@@ -4,6 +4,7 @@ import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/desktop/pages/tcp_tunnel_page.dart';
+import 'package:flutter_hbb/desktop/pages/wireless_display_page.dart';
 import 'package:flutter_hbb/models/tcp_tunnel_model.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -83,6 +84,14 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
           page: TcpTunnelPage(
               key: const ValueKey(kTabLabelTcpTunnelPage),
               model: tunnelModel)));
+      tabController.add(TabInfo(
+          key: kTabLabelWirelessDisplayPage,
+          label: kTabLabelWirelessDisplayPage,
+          selectedIcon: Icons.cast_connected,
+          unselectedIcon: Icons.cast_connected_outlined,
+          closable: false,
+          page: const WirelessDisplayPage(
+              key: ValueKey(kTabLabelWirelessDisplayPage))));
       tabController.jumpToByKey(kTabLabelHomePage);
     }
     if (bind.isIncomingOnly()) {
@@ -102,7 +111,11 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!bind.isIncomingOnly()) tunnelModel.restore();
+      if (!bind.isIncomingOnly()) {
+        tunnelModel.restore();
+        // Keeps this computer discoverable for phones when wireless display is on.
+        bind.mainGetCommon(key: 'wireless-display:desktop-start');
+      }
     });
     // HardwareKeyboard.instance.addHandler(_handleKeyEvent);
   }

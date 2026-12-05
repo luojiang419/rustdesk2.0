@@ -457,6 +457,15 @@ impl Client {
             let lc = lch.read().unwrap();
             (lc.other_server.clone(), lc.lan_endpoint)
         };
+        // A computer seen by wireless display discovery is dialed on the LAN first, so a
+        // phone next to it never goes through the relay.
+        if other_server.is_none() && !interface.is_force_relay() {
+            if let Some(target) = crate::wireless_display::lan_target(peer) {
+                if let Some((conn, pk)) = Self::connect_wireless_display_lan(peer, &target).await {
+                    return Ok(((conn, true, Some(pk), None, "TCP"), (0, "".to_owned()), false));
+                }
+            }
+        }
         // A discovered route is a candidate for a plain ID. Explicit addresses,
         // server selection and relay policy take precedence.
         if let Some(addr) =
@@ -1716,13 +1725,24 @@ impl Client {
                 return Ok(option_pk);
             }
         };
+        Self::secure_handshake(peer_id, &sign_pk, is_webrtc, conn).await?;
+        Ok(option_pk)
+    }
+
+    /// Key exchange with a peer whose signing key is already trusted.
+    async fn secure_handshake(
+        peer_id: &str,
+        sign_pk: &sign::PublicKey,
+        is_webrtc: bool,
+        conn: &mut Stream,
+    ) -> ResultType<()> {
         match timeout(READ_TIMEOUT, conn.next()).await? {
             Some(res) => {
                 let bytes = res?;
                 if let Ok(msg_in) = Message::parse_from_bytes(&bytes) {
                     if let Some(message::Union::SignedId(si)) = msg_in.union {
                         if let Ok((id, their_pk_b, signed_fp, kx_version)) =
-                            decode_id_pk_dtls(&si.id, &sign_pk)
+                            decode_id_pk_dtls(&si.id, sign_pk)
                         {
                             if id == peer_id {
                                 // WebRTC only: bind the DTLS channel to the verified peer identity.
@@ -1800,7 +1820,37 @@ impl Client {
                 bail!("Reset by the peer");
             }
         }
-        Ok(option_pk)
+        Ok(())
+    }
+
+    /// Dials a computer found by wireless display discovery on the LAN. The connection is
+    /// encrypted with the signing key it announced. `None` when no address answers.
+    async fn connect_wireless_display_lan(
+        peer_id: &str,
+        target: &crate::wireless_display::LanTarget,
+    ) -> Option<(Stream, Vec<u8>)> {
+        let Ok(pk) = <[u8; sign::PUBLICKEYBYTES]>::try_from(target.pk.as_slice()) else {
+            return None;
+        };
+        let sign_pk = sign::PublicKey(pk);
+        for addr in &target.addrs {
+            let mut conn = match connect_tcp_local(addr.to_string(), None, 1_500).await {
+                Ok(conn) => conn,
+                Err(err) => {
+                    log::info!("wireless display: LAN {} unreachable: {}", addr, err);
+                    continue;
+                }
+            };
+            match Self::secure_handshake(peer_id, &sign_pk, false, &mut conn).await {
+                Ok(()) if conn.is_secured() => {
+                    log::info!("wireless display: connected over LAN to {}", addr);
+                    return Some((conn, target.pk.clone()));
+                }
+                Ok(()) => log::warn!("wireless display: LAN {} did not prove its key", addr),
+                Err(err) => log::warn!("wireless display: LAN handshake with {} failed: {}", addr, err),
+            }
+        }
+        None
     }
 
     /// Request a relay connection to the server.

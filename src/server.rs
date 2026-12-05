@@ -90,6 +90,8 @@ type ConnMap = HashMap<i32, ConnInner>;
 pub struct ConnectionMeta {
     pub control_permissions: Option<ControlPermissions>,
     pub controlled_context: Option<ControlledContext>,
+    /// Accepted by the wireless display listener: only link code logins are allowed.
+    pub wireless_display: bool,
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

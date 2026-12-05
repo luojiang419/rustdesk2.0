@@ -48,6 +48,7 @@ fn connection_meta(
     ConnectionMeta {
         control_permissions,
         controlled_context,
+        wireless_display: false,
     }
 }
 
@@ -332,6 +333,13 @@ impl RendezvousMediator {
         tokio::spawn(async move {
             direct_server(server_cloned).await;
         });
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let server_cloned = server.clone();
+            tokio::spawn(async move {
+                crate::wireless_display::server::listen(server_cloned).await;
+            });
+        }
         std::thread::spawn(move || {
             allow_err!(super::lan::start_listening());
         });

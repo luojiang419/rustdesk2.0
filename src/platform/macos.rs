@@ -134,6 +134,15 @@ extern "C" {
     fn MacSetMode(display: u32, width: u32, height: u32, tryHiDPI: bool) -> BOOL;
     fn CGWarpMouseCursorPosition(newCursorPosition: CGPoint) -> CGError;
     fn CGAssociateMouseAndMouseCursorPosition(connected: BooleanT) -> CGError;
+    fn MacVirtualDisplayCreate(
+        width_px: u32,
+        height_px: u32,
+        hidpi: bool,
+        serial: u32,
+        name: *const std::os::raw::c_char,
+    ) -> u32;
+    fn MacVirtualDisplayResize(display_id: u32, width_px: u32, height_px: u32, hidpi: bool) -> bool;
+    fn MacVirtualDisplayDestroy(display_id: u32);
 }
 
 pub fn major_version() -> u32 {
@@ -2292,4 +2301,25 @@ mod update_tests {
 
         std::fs::remove_dir_all(test_dir).unwrap();
     }
+}
+
+/// Creates a virtual monitor; returns its CGDirectDisplayID.
+pub fn create_virtual_display(width_px: u32, height_px: u32, hidpi: bool, serial: u32, name: &str) -> ResultType<u32> {
+    let name = std::ffi::CString::new(name)?;
+    let id = unsafe { MacVirtualDisplayCreate(width_px, height_px, hidpi, serial, name.as_ptr()) };
+    if id == 0 {
+        bail!("CGVirtualDisplay is unavailable or refused {}x{}", width_px, height_px);
+    }
+    Ok(id)
+}
+
+pub fn resize_virtual_display(display_id: u32, width_px: u32, height_px: u32, hidpi: bool) -> ResultType<()> {
+    if !unsafe { MacVirtualDisplayResize(display_id, width_px, height_px, hidpi) } {
+        bail!("Failed to resize virtual display {} to {}x{}", display_id, width_px, height_px);
+    }
+    Ok(())
+}
+
+pub fn destroy_virtual_display(display_id: u32) {
+    unsafe { MacVirtualDisplayDestroy(display_id) }
 }

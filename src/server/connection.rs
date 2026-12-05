@@ -414,6 +414,10 @@ pub struct Connection {
     server_audit_conn: String,
     server_audit_file: String,
     controlled_context: Option<ControlledContext>,
+    // Came in through the wireless display listener.
+    wireless_display_listener: bool,
+    // Name of the virtual monitor created for this wireless display session.
+    wireless_display: Option<String>,
     lr: LoginRequest,
     // Authentication retries may update credentials, but not the requested session scope.
     // A digest, so no peer-controlled strings are retained.
@@ -536,11 +540,14 @@ impl Connection {
         let super::ConnectionMeta {
             control_permissions,
             controlled_context,
+            wireless_display: wireless_display_listener,
         } = meta;
         // Android is not supported yet, so we always set control_permissions to None.
         #[cfg(target_os = "android")]
         let control_permissions = None;
         let _raii_id = raii::ConnectionID::new(id);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let _wireless_display = crate::wireless_display::server::DisplayGuard(id);
         let _raii_control_permissions_id =
             raii::ControlPermissionsID::new(id, &control_permissions);
         let salt = Config::get_effective_permanent_password_salt();
@@ -624,6 +631,8 @@ impl Connection {
             server_audit_conn: "".to_owned(),
             server_audit_file: "".to_owned(),
             controlled_context,
+            wireless_display_listener,
+            wireless_display: None,
             lr: Default::default(),
             login_scope: None,
             peer_argb: 0u32,
@@ -2198,6 +2207,11 @@ impl Connection {
                     }
                     // A separate primary lookup here could race with display hot-plug.
                     self.display_idx = primary_display_idx;
+                    if let Some(name) = self.wireless_display.as_ref() {
+                        if let Some(idx) = displays.iter().position(|d| &d.name == name) {
+                            self.display_idx = idx;
+                        }
+                    }
                     pi.displays = displays;
                     pi.current_display = self.display_idx as _;
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -2575,6 +2589,77 @@ impl Connection {
         true
     }
 
+    /// Handles a login with the wireless display link code. `None` lets the normal password
+    /// flow continue; `Some(keep_alive)` means the login was handled here.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    async fn try_wireless_display_login(
+        &mut self,
+        password: &[u8],
+        my_id: &str,
+        my_name: &str,
+    ) -> Option<bool> {
+        use crate::wireless_display::server as wd;
+        let listener = self.wireless_display_listener;
+        let is_display_session = self.file_transfer.is_none()
+            && !self.view_camera
+            && !self.terminal
+            && self.port_forward_address.is_empty();
+        if !is_display_session {
+            if listener {
+                self.send_login_error("Only wireless display sessions are allowed on this port")
+                    .await;
+                return Some(false);
+            }
+            return None;
+        }
+        let (failure, res) = self.check_failure(0).await;
+        if !res {
+            return Some(true);
+        }
+        let matched = !password.is_empty()
+            && wd::take_code_if(|code| self.matches_remote_code(code));
+        if !matched {
+            if !listener {
+                return None;
+            }
+            self.update_failure_with_scope(failure, false, 0, FailureScope::Default);
+            wd::record_listener_failure();
+            self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_WRONG)
+                .await;
+            return Some(true);
+        }
+        self.update_failure_with_scope(failure, true, 0, FailureScope::Default);
+        self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::TemporaryPassword);
+        // The code proves presence at this computer; no second factor on top of it.
+        self.require_2fa = None;
+        // Phones send their real size right after login; this default fits most of them.
+        let name = match wd::plug_in(self.inner.id(), 2400, 1080) {
+            Ok(name) => name,
+            Err(err) => {
+                log::error!("wireless display: {}", err);
+                self.send_login_error(format!("Failed to create the wireless display: {}", err))
+                    .await;
+                return Some(false);
+            }
+        };
+        // The monitor shows up asynchronously; wait so the login peer info already lists it.
+        for _ in 0..30 {
+            let present = display_service::try_get_displays()
+                .map(|all| all.iter().any(|d| d.name() == name))
+                .unwrap_or(false);
+            if present {
+                break;
+            }
+            sleep(0.1).await;
+        }
+        self.wireless_display = Some(name);
+        if !self.send_logon_response_and_keep_alive().await {
+            return Some(false);
+        }
+        self.try_start_cm(my_id.to_owned(), my_name.to_owned(), self.authorized);
+        Some(true)
+        }
+
     fn is_recent_session(&mut self, tfa: bool) -> bool {
         SESSIONS
             .lock()
@@ -2926,6 +3011,18 @@ impl Connection {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if !should_use_terminal_os_login_scope(self.terminal, &lr.os_login.username) {
                 self.try_start_cm_ipc();
+            }
+
+            // A link code is a fresh secret shown on this computer, so it is checked before the
+            // approve mode: the person entering it is the one who started the pairing.
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if self.wireless_display_listener || !lr.password.is_empty() {
+                if let Some(keep_alive) = self
+                    .try_wireless_display_login(&lr.password, &lr.my_id, &lr.my_name)
+                    .await
+                {
+                    return keep_alive;
+                }
             }
 
             if self.is_recent_session(false) {
@@ -4712,6 +4809,16 @@ impl Connection {
                 let display_idx = d.unwrap_or(self.display_idx);
                 if let Some(display) = displays.get(display_idx) {
                     let name = display.name();
+                    if let Some(res) = crate::wireless_display::server::resize_if_ours(
+                        &name,
+                        r.width as _,
+                        r.height as _,
+                    ) {
+                        if let Err(e) = res {
+                            log::error!("Failed to resize wireless display: {}", e);
+                        }
+                        return;
+                    }
                     #[cfg(windows)]
                     if let Some(_ok) =
                         virtual_display_manager::rustdesk_idd::change_resolution_if_is_virtual_display(

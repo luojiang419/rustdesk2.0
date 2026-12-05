@@ -75,7 +75,8 @@ class RemotePage extends StatefulWidget {
       this.lanEndpoint,
       this.password,
       this.isSharedPassword,
-      this.forceRelay})
+      this.forceRelay,
+      this.wirelessDisplay = false})
       : super(key: key);
 
   final String id;
@@ -84,6 +85,9 @@ class RemotePage extends StatefulWidget {
   final String? password;
   final bool? isSharedPassword;
   final bool? forceRelay;
+
+  /// Show only the peer's virtual monitor, full screen, driven by touch.
+  final bool wirelessDisplay;
 
   @override
   State<RemotePage> createState() => _RemotePageState(id);
@@ -124,6 +128,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    gFFI.ffiModel.wirelessDisplay = widget.wirelessDisplay;
+    if (widget.wirelessDisplay) {
+      _showBar = false;
+      SystemChrome.setPreferredOrientations(
+          [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    }
     gFFI.ffiModel.updateEventListener(sessionId, widget.id);
     gFFI.start(
       widget.id,
@@ -156,6 +166,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       }
       _disableAndroidSoftKeyboard(
           isKeyboardVisible: keyboardVisibilityController.isVisible);
+      if (widget.wirelessDisplay) _fitWirelessDisplay();
       // Seed shortcut action callbacks once the session is ready, so that
       // global keyboard shortcuts work even if the user never opens the
       // toolbar menu. The returned list is intentionally discarded — the
@@ -212,6 +223,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     _waylandKeyboardGateWorker?.dispose();
     inputModel.keyboardInputAllowed = true;
     await gFFI.close();
+    if (widget.wirelessDisplay) {
+      gFFI.ffiModel.wirelessDisplay = false;
+      await SystemChrome.setPreferredOrientations([]);
+    }
     _timer?.cancel();
     _iosKeyboardWorkaroundTimer?.cancel();
     gFFI.dialogManager.dismissAll();
@@ -485,6 +500,56 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     });
   }
 
+  /// Asks the peer to size its virtual monitor to exactly this canvas, in
+  /// physical pixels, so the picture fills the screen without scaling.
+  Future<void> _fitWirelessDisplay() async {
+    if (!mounted) return;
+    await bind.sessionSetViewStyle(
+        sessionId: sessionId, value: kRemoteViewStyleAdaptive);
+    await gFFI.canvasModel.updateViewStyle();
+    if (!mounted) return;
+    final mq = MediaQuery.of(context);
+    final dpr = mq.devicePixelRatio;
+    int even(double v) => (v * dpr).floor() & ~1;
+    var w = even(mq.size.width - mq.padding.horizontal);
+    var h = even(mq.size.height - mq.padding.vertical);
+    if (h > w) {
+      final t = w;
+      w = h;
+      h = t;
+    }
+    if (w <= 0 || h <= 0) return;
+    bind.sessionChangeResolution(
+        sessionId: sessionId,
+        display: gFFI.ffiModel.pi.currentDisplay,
+        width: w,
+        height: h);
+  }
+
+  Widget _wirelessDisplayControls() {
+    Widget button(IconData icon, String tip, VoidCallback onPressed) =>
+        IconButton(
+          tooltip: tip,
+          visualDensity: VisualDensity.compact,
+          icon: Icon(icon, color: Colors.white70, size: 20),
+          onPressed: onPressed,
+        );
+    return Positioned(
+      top: 6,
+      right: 6,
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.35),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          button(Icons.keyboard, '键盘', openKeyboard),
+          button(Icons.close, '断开副屏', () => clientClose(sessionId, gFFI)),
+        ]),
+      ),
+    );
+  }
+
   Widget _bottomWidget() => _showGestureHelp
       ? getGestureHelp()
       : (_showBar && gFFI.ffiModel.pi.displays.isNotEmpty
@@ -495,7 +560,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final keyboardIsVisible =
         keyboardVisibilityController.isVisible && _showEdit;
-    final showActionButton = !_showBar || keyboardIsVisible || _showGestureHelp;
+    final showActionButton = (!_showBar && !widget.wirelessDisplay) ||
+        keyboardIsVisible ||
+        _showGestureHelp;
 
     return WillPopScope(
       onWillPop: () async {
@@ -761,6 +828,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
           ];
           if (showCursorPaint) {
             paints.add(CursorPaint(widget.id));
+          }
+          if (widget.wirelessDisplay) {
+            paints.add(_wirelessDisplayControls());
+            return paints;
           }
           if (gFFI.ffiModel.touchMode) {
             paints.add(FloatingMouse(

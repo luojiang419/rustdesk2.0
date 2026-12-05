@@ -452,6 +452,11 @@ class _RawTouchGestureDetectorRegionState
     if (isNotTouchBasedDevice()) {
       return;
     }
+    if (ffiModel.wirelessDisplay) {
+      // Scroll whatever is under the fingers.
+      ffi.cursorModel.move(d.localFocalPoint.dx, d.localFocalPoint.dy);
+      return;
+    }
     if (isSpecialHoldDragActive) {
       // Initialize the last focal point to calculate deltas manually.
       _lastSpecialHoldDragFocalPoint = d.focalPoint;
@@ -469,6 +474,12 @@ class _RawTouchGestureDetectorRegionState
       final delta = d.focalPoint - _lastSpecialHoldDragFocalPoint;
       _lastSpecialHoldDragFocalPoint = d.focalPoint;
       await ffi.cursorModel.updatePan(delta * 2.0, d.focalPoint, handleTouch);
+      return;
+    }
+
+    if (ffiModel.wirelessDisplay) {
+      // The canvas maps 1:1 to the virtual monitor: no zoom, two fingers scroll.
+      await inputModel.wirelessDisplayScroll(d.focalPointDelta);
       return;
     }
 

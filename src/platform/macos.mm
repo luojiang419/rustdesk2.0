@@ -925,3 +925,109 @@ extern "C" bool MacSetPrivacyMode(bool on) {
         return TurnOffPrivacyModeInternal();
     }
 }
+
+// ---- Wireless display: virtual monitors backed by the private CGVirtualDisplay API ----
+// CGVirtualDisplay ships in CoreGraphics since macOS 11 but has no public header. The display
+// lives as long as this process retains the object, so a crashed server never leaves one behind.
+@class CGVirtualDisplay;
+@interface CGVirtualDisplayDescriptor : NSObject
+@property(retain, nonatomic) dispatch_queue_t queue;
+@property(retain, nonatomic) NSString *name;
+@property(nonatomic) unsigned int maxPixelsHigh;
+@property(nonatomic) unsigned int maxPixelsWide;
+@property(nonatomic) CGSize sizeInMillimeters;
+@property(nonatomic) unsigned int productID;
+@property(nonatomic) unsigned int vendorID;
+@property(nonatomic) unsigned int serialNum;
+@property(copy, nonatomic) void (^terminationHandler)(id, CGVirtualDisplay *);
+@end
+@interface CGVirtualDisplayMode : NSObject
+- (instancetype)initWithWidth:(unsigned int)width height:(unsigned int)height refreshRate:(double)refreshRate;
+@end
+@interface CGVirtualDisplaySettings : NSObject
+@property(retain, nonatomic) NSArray *modes;
+@property(nonatomic) unsigned int hiDPI;
+@end
+@interface CGVirtualDisplay : NSObject
+- (instancetype)initWithDescriptor:(CGVirtualDisplayDescriptor *)descriptor;
+- (BOOL)applySettings:(CGVirtualDisplaySettings *)settings;
+@property(readonly, nonatomic) CGDirectDisplayID displayID;
+@end
+
+static std::mutex g_virtualDisplaysMutex;
+static std::map<uint32_t, CGVirtualDisplay *> g_virtualDisplays;
+
+static BOOL ApplyVirtualDisplayMode(CGVirtualDisplay *display, uint32_t widthPx, uint32_t heightPx, bool hidpi) {
+    CGVirtualDisplaySettings *settings = [[[NSClassFromString(@"CGVirtualDisplaySettings") alloc] init] autorelease];
+    settings.hiDPI = hidpi ? 1 : 0;
+    // With hiDPI the mode is given in points and the backing store is twice as large.
+    uint32_t w = hidpi ? widthPx / 2 : widthPx;
+    uint32_t h = hidpi ? heightPx / 2 : heightPx;
+    CGVirtualDisplayMode *mode = [[[NSClassFromString(@"CGVirtualDisplayMode") alloc] initWithWidth:w height:h refreshRate:60] autorelease];
+    settings.modes = @[mode];
+    return [display applySettings:settings];
+}
+
+// Returns the new CGDirectDisplayID, or 0 when the API is unavailable or creation failed.
+extern "C" uint32_t MacVirtualDisplayCreate(uint32_t widthPx, uint32_t heightPx, bool hidpi, uint32_t serial, const char *name) {
+    @autoreleasepool {
+        Class descriptorClass = NSClassFromString(@"CGVirtualDisplayDescriptor");
+        Class displayClass = NSClassFromString(@"CGVirtualDisplay");
+        if (descriptorClass == nil || displayClass == nil || widthPx == 0 || heightPx == 0) {
+            return 0;
+        }
+        CGVirtualDisplayDescriptor *descriptor = [[[descriptorClass alloc] init] autorelease];
+        dispatch_queue_t queue = dispatch_queue_create("rustdesk.wireless-display", DISPATCH_QUEUE_SERIAL);
+        descriptor.queue = queue;
+        dispatch_release(queue);
+        descriptor.name = [NSString stringWithUTF8String:(name ? name : "Wireless Display")];
+        // Leave room for later rotation/resizing without recreating the display.
+        uint32_t maxSide = MAX(widthPx, heightPx);
+        descriptor.maxPixelsWide = maxSide;
+        descriptor.maxPixelsHigh = maxSide;
+        // About 160 px/inch, close enough for macOS to pick sensible defaults.
+        descriptor.sizeInMillimeters = CGSizeMake(widthPx * 25.4 / 160.0, heightPx * 25.4 / 160.0);
+        descriptor.vendorID = 0x5244;
+        descriptor.productID = 0x5744;
+        descriptor.serialNum = serial;
+        descriptor.terminationHandler = ^(id, CGVirtualDisplay *) {};
+        CGVirtualDisplay *display = [[displayClass alloc] initWithDescriptor:descriptor];
+        if (display == nil) {
+            return 0;
+        }
+        if (!ApplyVirtualDisplayMode(display, widthPx, heightPx, hidpi)) {
+            [display release];
+            return 0;
+        }
+        uint32_t displayId = display.displayID;
+        if (displayId == 0) {
+            [display release];
+            return 0;
+        }
+        std::lock_guard<std::mutex> lock(g_virtualDisplaysMutex);
+        g_virtualDisplays[displayId] = display;
+        return displayId;
+    }
+}
+
+extern "C" bool MacVirtualDisplayResize(uint32_t displayId, uint32_t widthPx, uint32_t heightPx, bool hidpi) {
+    @autoreleasepool {
+        std::lock_guard<std::mutex> lock(g_virtualDisplaysMutex);
+        auto it = g_virtualDisplays.find(displayId);
+        if (it == g_virtualDisplays.end()) {
+            return false;
+        }
+        return ApplyVirtualDisplayMode(it->second, widthPx, heightPx, hidpi);
+    }
+}
+
+extern "C" void MacVirtualDisplayDestroy(uint32_t displayId) {
+    @autoreleasepool {
+        std::lock_guard<std::mutex> lock(g_virtualDisplaysMutex);
+        auto it = g_virtualDisplays.find(displayId);
+        if (it != g_virtualDisplays.end()) {
+            [it->second release];
+            g_virtualDisplays.erase(it);
+        }
+    }
+}
