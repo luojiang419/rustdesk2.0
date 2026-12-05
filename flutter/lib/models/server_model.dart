@@ -796,7 +796,8 @@ showInputWarnAlert(FFI ffi) {
         children: [
           Text(translate("android_input_permission_tip1")),
           const SizedBox(height: 10),
-          Text(translate("android_input_permission_tip2")),
+          Text(translate("android_input_permission_tip2")
+              .replaceAll("RustDesk Input", "rustdesk2.0 Input")),
         ],
       ),
       actions: [

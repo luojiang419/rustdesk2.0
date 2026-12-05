@@ -53,8 +53,8 @@ cd flutter
 B=../build_logs/android-restore
 mkdir -p "$B"
 cp pubspec.lock "$B/"
-git show HEAD:flutter/android/app/build.gradle > "$B/build.gradle"
-git show HEAD:flutter/android/gradle.properties > "$B/gradle.properties"
+cp android/app/build.gradle "$B/build.gradle"
+cp android/gradle.properties "$B/gradle.properties"
 restore_files() {
   cp "$B/pubspec.lock" pubspec.lock
   cp "$B/build.gradle" android/app/build.gradle
