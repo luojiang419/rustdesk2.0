@@ -1,3 +1,4 @@
+use default_net::ip::Ipv4Net;
 #[cfg(not(target_os = "ios"))]
 use hbb_common::whoami;
 use hbb_common::{
@@ -105,20 +106,62 @@ pub fn discover() -> ResultType<()> {
         return Ok(());
     };
     let id = crate::ui_interface::get_id();
-    let sockets = send_query(&id)?;
+    let networks = local_ipv4_networks();
+    let sockets = send_query(&id, &networks)?;
     let (found, online) = collect_peers(
         spawn_wait_responses(sockets)
             .into_iter()
-            .filter(|r| r.peer.id != id),
+            .filter(|r| is_remote_peer(&r.peer, &id, &networks)),
     );
     let mut cached = config::LanPeers::load();
-    if merge_scan(&mut cached.peers, found) {
+    let pruned = prune_local_peers(&mut cached.peers, &id, &networks);
+    if merge_scan(&mut cached.peers, found) || pruned {
         config::LanPeers::store(&cached.peers);
     }
     *LIVE_PEERS.write().unwrap() = online;
     #[cfg(feature = "flutter")]
     crate::flutter_ffi::main_load_lan_peers();
     Ok(())
+}
+
+fn is_local_address(address: &str, networks: &[Ipv4Net]) -> bool {
+    match address.parse::<IpAddr>() {
+        Ok(ip) if ip.is_loopback() => true,
+        Ok(IpAddr::V4(ip)) => networks.iter().any(|net| net.addr == ip),
+        _ => false,
+    }
+}
+
+fn is_remote_peer(peer: &config::DiscoveryPeer, id: &str, networks: &[Ipv4Net]) -> bool {
+    peer.id != id
+        && (peer.ip_mac.is_empty() || peer.ip_mac.keys().any(|ip| !is_local_address(ip, networks)))
+}
+
+fn prune_local_peers(
+    peers: &mut Vec<config::DiscoveryPeer>,
+    id: &str,
+    networks: &[Ipv4Net],
+) -> bool {
+    let before = peers.len();
+    let mut changed = false;
+    peers.retain_mut(|peer| {
+        if !is_remote_peer(peer, id, networks) {
+            return false;
+        }
+        let addresses = peer.ip_mac.len();
+        peer.ip_mac.retain(|ip, _| !is_local_address(ip, networks));
+        changed |= addresses != peer.ip_mac.len();
+        true
+    });
+    changed || before != peers.len()
+}
+
+pub(super) fn cached_remote_peers() -> Vec<config::DiscoveryPeer> {
+    let mut peers = config::LanPeers::load().peers;
+    if !peers.is_empty() {
+        prune_local_peers(&mut peers, &Config::get_id(), &local_ipv4_networks());
+    }
+    peers
 }
 
 fn collect_peers(
@@ -246,48 +289,94 @@ fn get_ipaddr_by_peer<A: ToSocketAddrs>(peer: A) -> Option<IpAddr> {
     };
 }
 
-fn create_broadcast_sockets() -> Vec<UdpSocket> {
-    let mut ipv4s = Vec::new();
-    // TODO: maybe we should use a better way to get ipv4 addresses.
-    // But currently, it's ok to use `[Ipv4Addr::UNSPECIFIED]` for discovery.
-    // `default_net::get_interfaces()` causes undefined symbols error when `flutter build` on iOS simulator x86_64
-    #[cfg(not(any(target_os = "ios")))]
-    for interface in default_net::get_interfaces() {
-        for ipv4 in &interface.ipv4 {
-            ipv4s.push(ipv4.addr.clone());
+#[cfg(windows)]
+fn local_ipv4_networks() -> Vec<Ipv4Net> {
+    use winapi::shared::{
+        netioapi::{FreeMibTable, GetUnicastIpAddressTable},
+        nldef::IpDadStateDeprecated,
+        ws2def::AF_INET,
+    };
+
+    // The unicast table also includes virtual adapters whose IANA interface
+    // type is unknown to default-net (such as Wintun's propVirtual).
+    unsafe {
+        let mut table = std::ptr::null_mut();
+        let status = GetUnicastIpAddressTable(AF_INET as _, &mut table);
+        if status != 0 {
+            log::warn!("Failed to enumerate IPv4 addresses: {}", status);
+            return Vec::new();
         }
+        // Windows owns the variable-length table until FreeMibTable below.
+        let rows = std::slice::from_raw_parts(
+            std::ptr::addr_of!((*table).Table)
+                .cast::<winapi::shared::netioapi::MIB_UNICASTIPADDRESS_ROW>(),
+            (*table).NumEntries as usize,
+        );
+        let networks = rows
+            .iter()
+            .filter(|row| row.DadState >= IpDadStateDeprecated && row.OnLinkPrefixLength <= 32)
+            .map(|row| {
+                let ip = Ipv4Addr::from(row.Address.Ipv4().sin_addr.S_un.S_addr().to_ne_bytes());
+                Ipv4Net::new(ip, row.OnLinkPrefixLength)
+            })
+            .collect();
+        FreeMibTable(table.cast());
+        networks
     }
-    ipv4s.push(Ipv4Addr::UNSPECIFIED); // for robustness
+}
+
+#[cfg(not(windows))]
+fn local_ipv4_networks() -> Vec<Ipv4Net> {
+    // default-net cannot enumerate interfaces on the x86_64 iOS simulator.
+    #[cfg(target_os = "ios")]
+    return Vec::new();
+    #[cfg(not(target_os = "ios"))]
+    default_net::get_interfaces()
+        .into_iter()
+        .filter(|interface| interface.is_up())
+        .flat_map(|interface| interface.ipv4)
+        .collect()
+}
+
+fn discovery_targets(network: Ipv4Net) -> Vec<Ipv4Addr> {
+    // A /31 has one point-to-point neighbor and no broadcast address.
+    match network.prefix_len {
+        1..=30 => vec![network.broadcast(), Ipv4Addr::BROADCAST],
+        31 => vec![
+            Ipv4Addr::from(u32::from(network.addr) ^ 1),
+            Ipv4Addr::BROADCAST,
+        ],
+        _ => vec![Ipv4Addr::BROADCAST],
+    }
+}
+
+fn send_query(id: &str, networks: &[Ipv4Net]) -> ResultType<Vec<UdpSocket>> {
+    let mut msg_out = Message::new();
+    msg_out.set_peer_discovery(PeerDiscovery {
+        cmd: "ping".to_owned(),
+        id: id.to_owned(),
+        ..Default::default()
+    });
+    let out = msg_out.write_to_bytes()?;
     let mut sockets = Vec::new();
-    for v4_addr in ipv4s {
-        // removing v4_addr.is_private() check, https://github.com/rustdesk/rustdesk/issues/4663
-        if let Ok(s) = UdpSocket::bind(SocketAddr::from((v4_addr, 0))) {
-            if s.set_broadcast(true).is_ok() {
-                sockets.push(s);
+    let wildcard = Ipv4Net::new(Ipv4Addr::UNSPECIFIED, 0);
+    for network in networks.iter().chain(std::iter::once(&wildcard)) {
+        if network.addr.is_loopback() {
+            continue;
+        }
+        if let Ok(socket) = UdpSocket::bind((network.addr, 0)) {
+            if socket.set_broadcast(true).is_ok() {
+                for target in discovery_targets(*network) {
+                    allow_err!(socket.send_to(&out, (target, get_broadcast_port())));
+                }
+                sockets.push(socket);
             }
         }
     }
-    sockets
-}
-
-fn send_query(id: &str) -> ResultType<Vec<UdpSocket>> {
-    let sockets = create_broadcast_sockets();
     if sockets.is_empty() {
         bail!("Found no bindable ipv4 addresses");
     }
 
-    let mut msg_out = Message::new();
-    let peer = PeerDiscovery {
-        cmd: "ping".to_owned(),
-        id: id.to_owned(),
-        ..Default::default()
-    };
-    msg_out.set_peer_discovery(peer);
-    let out = msg_out.write_to_bytes()?;
-    let maddr = SocketAddr::from(([255, 255, 255, 255], get_broadcast_port()));
-    for socket in &sockets {
-        allow_err!(socket.send_to(&out, maddr));
-    }
     log::info!("discover ping sent");
     Ok(sockets)
 }
@@ -370,7 +459,56 @@ mod tests {
     use super::*;
 
     #[test]
-    fn official_discovery_uses_default_port_and_explicit_zero_disables_direct_access() -> ResultType<()> {
+    fn discovery_targets_follow_each_interfaces_prefix() {
+        for (ip, prefix, expected) in [
+            ([10, 10, 10, 2], 24, [10, 10, 10, 255]),
+            ([192, 168, 1, 2], 23, [192, 168, 1, 255]),
+            ([10, 0, 0, 3], 31, [10, 0, 0, 2]),
+        ] {
+            assert_eq!(
+                discovery_targets(Ipv4Net::new(ip.into(), prefix)),
+                vec![Ipv4Addr::from(expected), Ipv4Addr::BROADCAST]
+            );
+        }
+        assert_eq!(
+            discovery_targets(Ipv4Net::new([10, 0, 0, 2].into(), 32)),
+            vec![Ipv4Addr::BROADCAST]
+        );
+    }
+
+    #[test]
+    fn self_discovery_and_cached_addresses_do_not_hide_same_named_remote() {
+        let networks = [Ipv4Net::new(Ipv4Addr::new(192, 168, 0, 24), 24)];
+        let peer = |id: &str, ips: &[&str]| config::DiscoveryPeer {
+            id: id.to_owned(),
+            username: "Administrator".into(),
+            ip_mac: ips
+                .iter()
+                .map(|ip| (ip.to_string(), String::new()))
+                .collect(),
+            ..Default::default()
+        };
+        let mut cached = vec![
+            peer("self", &["192.168.0.99"]),
+            peer("other-profile", &["127.0.0.1"]),
+            peer("old-profile", &["192.168.0.24"]),
+            peer("loopback", &["::1", "127.0.0.2"]),
+            peer("remote", &["127.0.0.1", "192.168.0.48"]),
+        ];
+        assert!(cached[..4]
+            .iter()
+            .all(|p| !is_remote_peer(p, "self", &networks)));
+        assert!(prune_local_peers(&mut cached, "self", &networks));
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0].id, "remote");
+        assert_eq!(cached[0].ip_mac.len(), 1);
+        assert!(cached[0].ip_mac.contains_key("192.168.0.48"));
+        assert!(!prune_local_peers(&mut cached, "self", &networks));
+    }
+
+    #[test]
+    fn official_discovery_uses_default_port_and_explicit_zero_disables_direct_access(
+    ) -> ResultType<()> {
         let receiver = UdpSocket::bind("127.0.0.1:0")?;
         let peer_socket = UdpSocket::bind("127.0.0.1:0")?;
         for (id, misc) in [
