@@ -102,6 +102,9 @@ mod audio_playback_recovery;
 #[cfg(all(test, not(target_os = "linux")))]
 #[path = "client/tests/audio_state_tests.rs"]
 mod audio_state_tests;
+#[cfg(all(test, feature = "flutter"))]
+#[path = "client/tests/relay_preferences.rs"]
+mod relay_preferences;
 pub mod file_trait;
 pub mod helper;
 pub mod io_loop;
@@ -425,26 +428,20 @@ impl Client {
         if config::is_incoming_only() && !is_switch_sides_back(conn_type, &interface).await {
             bail!("Incoming only mode");
         }
-        // to-do: remember the port for each peer, so that we can retry easier
-        if hbb_common::is_ip_str(peer) {
+        let direct_address = if hbb_common::is_ip_str(peer) {
+            Some(check_port(peer, RELAY_PORT + 1))
+        } else if hbb_common::is_domain_port_str(peer) {
+            Some(peer.to_owned())
+        } else {
+            None
+        };
+        if let Some(address) = direct_address {
+            if interface.get_lch().read().unwrap().peer_relay {
+                bail!("Forced relay requires a device ID");
+            }
             return Ok((
                 (
-                    connect_tcp_local(check_port(peer, RELAY_PORT + 1), None, CONNECT_TIMEOUT)
-                        .await?,
-                    true,
-                    None,
-                    None,
-                    "TCP",
-                ),
-                (0, "".to_owned()),
-                false,
-            ));
-        }
-        // Allow connect to {domain}:{port}
-        if hbb_common::is_domain_port_str(peer) {
-            return Ok((
-                (
-                    connect_tcp_local(peer, None, CONNECT_TIMEOUT).await?,
+                    connect_tcp_local(address, None, CONNECT_TIMEOUT).await?,
                     true,
                     None,
                     None,
@@ -2886,7 +2883,9 @@ pub struct LoginConfigHandler {
     // nothing about ICE, so every WebRTC decision keys off this: policy means Relay-only ICE,
     // transport may still go direct.
     pub policy_relay: bool,
-    // The peer-scoped part of it, and the only part that may be written back to the peer.
+    // An explicit relay launch (/r, --relay, etc.) belongs to this session.
+    requested_relay: bool,
+    // The peer or the caller requires relay independently of proxy and WebSocket.
     pub peer_relay: bool,
     pub direct: Option<bool>,
     pub received: bool,
@@ -2982,6 +2981,8 @@ impl LoginConfigHandler {
             log::warn!("Failed to initialize login method: {}", login_method);
         }
         let config = self.load_config();
+        self.requested_relay = force_relay;
+        self.configure_relay_for_round(false, &config);
         self.remember = !config.password.is_empty();
         self.config = config;
 
@@ -3004,14 +3005,6 @@ impl LoginConfigHandler {
         self.session_id = sid;
         self.supported_encoding = Default::default();
         self.clear_restarting_remote_device();
-        // Three scopes: what was decided about this PEER, what this CLIENT is set up as (proxy),
-        // and what its TRANSPORT forces (ws). Only the first may be written back to the peer's
-        // config — persisting the others would make a local setup a permanent peer property.
-        self.peer_relay =
-            config::option2bool("force-always-relay", &self.get_option("force-always-relay"))
-                || force_relay;
-        self.policy_relay = self.peer_relay || Config::is_proxy();
-        self.force_relay = self.policy_relay || use_ws();
         if let Some((real_id, server, key)) = &self.other_server {
             let other_server_key = self.get_option("other-server-key");
             if !other_server_key.is_empty() && key.is_empty() {
@@ -3073,6 +3066,16 @@ impl LoginConfigHandler {
     pub fn load_config(&self) -> PeerConfig {
         debug_assert!(self.id.len() > 0);
         PeerConfig::load(&self.id)
+    }
+
+    pub(super) fn configure_relay_for_round(&mut self, retry_via_relay: bool, config: &PeerConfig) {
+        let saved = config
+            .options
+            .get("force-always-relay")
+            .is_some_and(|v| v == "Y");
+        self.peer_relay = self.requested_relay || retry_via_relay || saved;
+        self.policy_relay = self.peer_relay || Config::is_proxy();
+        self.force_relay = self.policy_relay || use_ws();
     }
 
     /// Save a [`PeerConfig`] into the handler.
@@ -3727,13 +3730,6 @@ impl LoginConfigHandler {
                     .options
                     .insert("other-server-key".to_owned(), c.clone());
             }
-        }
-        // peer_relay only — see `initialize`: neither the proxy nor the WebSocket transport is a
-        // fact about this peer, and writing one here makes it permanent.
-        if self.peer_relay {
-            config
-                .options
-                .insert("force-always-relay".to_owned(), "Y".to_owned());
         }
         #[cfg(feature = "flutter")]
         {
