@@ -6,14 +6,12 @@ class DeviceInputDialog extends StatefulWidget {
   final String title;
   final String detail;
   final String initialValue;
-  final bool password;
 
   const DeviceInputDialog({
     super.key,
     required this.title,
     required this.detail,
     this.initialValue = '',
-    this.password = false,
   });
 
   @override
@@ -24,7 +22,7 @@ class _DeviceInputDialogState extends State<DeviceInputDialog> {
   late String value = widget.initialValue;
 
   void submit() {
-    if (!widget.password || value.isNotEmpty) Navigator.pop(context, value);
+    Navigator.pop(context, value);
   }
 
   @override
@@ -42,13 +40,9 @@ class _DeviceInputDialogState extends State<DeviceInputDialog> {
             TextFormField(
               autofocus: true,
               initialValue: widget.initialValue,
-              obscureText: widget.password,
-              enableSuggestions: !widget.password,
-              autocorrect: !widget.password,
-              maxLength: widget.password ? null : 64,
+              maxLength: 64,
               decoration: InputDecoration(
-                labelText:
-                    translate(widget.password ? 'Password' : 'Device name'),
+                labelText: translate('Device name'),
                 border: const OutlineInputBorder(),
               ),
               onChanged: (text) => setState(() => value = text),
@@ -62,8 +56,8 @@ class _DeviceInputDialogState extends State<DeviceInputDialog> {
             onPressed: () => Navigator.pop(context),
             child: Text(translate('Cancel'))),
         ElevatedButton(
-          onPressed: widget.password && value.isEmpty ? null : submit,
-          child: Text(translate(widget.password ? 'Connect' : 'OK')),
+          onPressed: submit,
+          child: Text(translate('OK')),
         ),
       ],
     );

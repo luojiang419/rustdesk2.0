@@ -3,7 +3,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
-import 'device_input_dialog.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -68,34 +67,6 @@ class _PeerCardState extends State<_PeerCard>
           widget.tab == PeerTabIndex.fav ||
           widget.tab == PeerTabIndex.recent);
 
-  Future<void> _openDevice(Peer peer) async {
-    final endpoint = peer.lanEndpoint;
-    final relay = PeerRelayPreference.forPeer(peer.id);
-    final password = await showDialog<String>(
-      context: context,
-      builder: (_) => DeviceInputDialog(
-        title: peer.deviceName,
-        detail: relay.selected.value
-            ? "${translate('Relay')} · ${formatID(peer.id)}"
-            : endpoint.isNotEmpty
-                ? "${translate('Direct IP Access')} · $endpoint"
-                : peer.lanIp.isEmpty
-                    ? formatID(peer.id)
-                    : peer.lanIp,
-        password: true,
-      ),
-    );
-    if (password != null && mounted) {
-      await relay.pending;
-      if (!mounted) return;
-      final target = peer.connectionId(relay.selected.value);
-      await connect(context, target,
-          password: password,
-          lanEndpoint: endpoint,
-          forceRelay: target != peer.id);
-    }
-  }
-
   Widget gestureDetector({required Widget child}) {
     final PeerTabModel peerTabModel = Provider.of(context);
     final peer = super.widget.peer;
@@ -104,7 +75,7 @@ class _PeerCardState extends State<_PeerCard>
         borderRadius: BorderRadius.circular(_cardRadius),
         onTap: () => peerTabModel.multiSelectionMode
             ? peerTabModel.select(peer)
-            : _openDevice(peer),
+            : widget.connect(context, peer.id),
         onLongPress: () => peerTabModel.select(peer),
         child: child,
       );
@@ -1341,6 +1312,9 @@ class DiscoveredPeerCard extends BasePeerCard {
     menuItems.add(_wolAction(peer.id));
     if (isWindows) {
       menuItems.add(_createShortCutAction(peer.id));
+    }
+    if (await bind.mainPeerHasPassword(id: peer.id)) {
+      menuItems.add(_unrememberPasswordAction(peer.id));
     }
 
     if (!favs.contains(peer.id)) {

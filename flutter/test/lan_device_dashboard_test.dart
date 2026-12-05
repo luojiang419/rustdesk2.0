@@ -3,9 +3,11 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/device_input_dialog.dart';
 import 'package:flutter_hbb/common/widgets/peer_card.dart';
+import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
@@ -45,6 +47,12 @@ class _Binding extends Fake implements RustdeskImpl {
   bool isDisableGroupPanel({dynamic hint}) => false;
   @override
   Future<List<String>> mainGetFav({dynamic hint}) async => favorites;
+  @override
+  Future<bool> mainPeerHasPassword({required String id, dynamic hint}) async =>
+      true;
+  @override
+  Future<String> mainHandleRelayId({required String id, dynamic hint}) async =>
+      id;
   @override
   Future<String> mainGetPeerOption(
           {required String id, required String key, dynamic hint}) async =>
@@ -126,8 +134,22 @@ void main() {
   });
 
   testWidgets(
-      'a single card click opens authentication and the star acts independently',
+      'a single card click starts a session without asking for a password first',
       (tester) async {
+    const channel = MethodChannel('mixin.one/flutter_multi_window_channel');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final previousDesktopType = desktopType;
+    desktopType = DesktopType.remote;
+    final connections = <Map>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, kWindowConnect);
+      connections.add(call.arguments['arguments'] as Map);
+      return null;
+    });
+    addTearDown(() {
+      desktopType = previousDesktopType;
+      messenger.setMockMethodCallHandler(channel, null);
+    });
     await platformFFI
         .tryHandle({'name': gFFI.favoritePeersModel.loadEvent, 'peers': '[]'});
     await tester.pumpWidget(MaterialApp(
@@ -144,10 +166,11 @@ void main() {
     await tester.tap(find.byTooltip('Add to Favorites'));
     await tester.pumpAndSettle();
     expect(binding.favorites, [id]);
-    expect(find.byType(DeviceInputDialog), findsNothing);
+    expect(connections, isEmpty);
     await tester.tap(find.byIcon(Icons.more_vert));
     await tester.pumpAndSettle();
     expect(find.text('Connect via public server'), findsOneWidget);
+    expect(find.text('Forget Password'), findsOneWidget);
     final toggle = find.byType(CupertinoSwitch);
     binding.pendingWrite = Completer<void>();
     await tester.tap(toggle);
@@ -172,13 +195,9 @@ void main() {
     }
     await tester.tap(find.text('工作站'));
     await tester.pumpAndSettle();
-    expect(find.text('Direct IP Access · 192.0.2.10:2888'), findsOneWidget);
-    expect(
-        tester.widget<TextField>(find.byType(TextField)).obscureText, isTrue);
-    expect(tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
-        isNull);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
+    expect(connections.single['id'], id);
+    expect(connections.single['lanEndpoint'], discovery['lanEndpoint']);
+    expect(connections.single['password'], isEmpty);
     expect(find.byType(DeviceInputDialog), findsNothing);
   });
 
@@ -195,31 +214,25 @@ void main() {
     updatePeerRoute({'id': id, 'connection': 'remote', 'route': ''});
   });
 
-  testWidgets(
-      'password submission preserves spaces and clearing the name restores the default',
-      (tester) async {
-    for (final password in [true, false]) {
-      String? result;
-      await tester.pumpWidget(MaterialApp(
-          home: Builder(
-              builder: (ctx) => TextButton(
-                  child: const Text('open'),
-                  onPressed: () async {
-                    result = await showDialog<String>(
-                        context: ctx,
-                        builder: (_) => DeviceInputDialog(
-                            title: 'Device',
-                            detail: '192.0.2.10',
-                            initialValue: password ? '' : '工作站',
-                            password: password));
-                  }))));
-      await tester.tap(find.text('open'));
-      await tester.pumpAndSettle();
-      final input = password ? '  连接码  ' : '';
-      await tester.enterText(find.byType(TextField), input);
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pumpAndSettle();
-      expect(result, input);
-    }
+  testWidgets('clearing the device name restores the default', (tester) async {
+    String? result;
+    await tester.pumpWidget(MaterialApp(
+        home: Builder(
+            builder: (ctx) => TextButton(
+                child: const Text('open'),
+                onPressed: () async {
+                  result = await showDialog<String>(
+                      context: ctx,
+                      builder: (_) => DeviceInputDialog(
+                          title: 'Device',
+                          detail: '192.0.2.10',
+                          initialValue: '工作站'));
+                }))));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(result, isEmpty);
   });
 }

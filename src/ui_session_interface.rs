@@ -517,7 +517,7 @@ impl<T: InvokeUiSession> Session<T> {
     }
 
     pub fn get_remember(&self) -> bool {
-        self.lc.read().unwrap().remember
+        self.lc.read().unwrap().remember.unwrap_or(true)
     }
 
     #[cfg(not(feature = "flutter"))]

@@ -58,6 +58,104 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn password_is_remembered_after_login_and_reused_in_a_new_session(
+    ) -> hbb_common::ResultType<()> {
+        use hbb_common::sha2::{Digest, Sha256};
+
+        let id = format!("remember-password-test-{}", uuid::Uuid::new_v4());
+        let new_session = || {
+            let session = Session::<FlutterHandler>::default();
+            session.lc.write().unwrap().initialize(
+                id.clone(),
+                ConnType::DEFAULT_CONN,
+                None,
+                false,
+                None,
+                None,
+                None,
+                "",
+            );
+            session
+        };
+        let code = " 连接码 ";
+        let mut hash = Hash {
+            salt: "salt".into(),
+            challenge: "first challenge".into(),
+            ..Default::default()
+        };
+        let (mut stream, mut peer) = connection().await;
+        let mut trust = Default::default();
+        let session = new_session();
+        assert!(session.get_remember());
+        assert!(
+            client::handle_hash(
+                session.lc.clone(),
+                "",
+                hash.clone(),
+                &session,
+                &mut trust,
+                &mut stream,
+            )
+            .await
+        );
+        assert!(received_password(&mut peer).await.is_empty());
+        client::handle_login_from_ui(
+            session.lc.clone(),
+            String::new(),
+            String::new(),
+            code.into(),
+            session.get_remember(),
+            &mut trust,
+            &mut stream,
+        )
+        .await?;
+        let first_response = received_password(&mut peer).await;
+        assert!(PeerConfig::load(&id).password.is_empty());
+        assert!(!first_response.is_empty());
+        session.lc.write().unwrap().handle_peer_info(&PeerInfo::default());
+        let stored_hash = Sha256::digest([code.as_bytes(), hash.salt.as_bytes()].concat());
+        assert_eq!(PeerConfig::load(&id).password, stored_hash[..]);
+
+        let session = new_session();
+        hash.challenge = "second challenge".into();
+        assert!(
+            client::handle_hash(
+                session.lc.clone(),
+                "",
+                hash.clone(),
+                &session,
+                &mut trust,
+                &mut stream,
+            )
+            .await
+        );
+        let expected = Sha256::digest([stored_hash.as_slice(), hash.challenge.as_bytes()].concat());
+        assert_eq!(received_password(&mut peer).await, expected[..]);
+
+        assert!(client::handle_login_error(
+            session.lc.clone(),
+            client::LOGIN_MSG_PASSWORD_WRONG,
+            &session,
+        ));
+        client::handle_login_from_ui(
+            session.lc.clone(),
+            String::new(),
+            String::new(),
+            "changed code".into(),
+            false,
+            &mut trust,
+            &mut stream,
+        )
+        .await?;
+        assert!(!received_password(&mut peer).await.is_empty());
+        assert!(!session.get_remember());
+        session.lc.write().unwrap().handle_peer_info(&PeerInfo::default());
+        assert!(PeerConfig::load(&id).password.is_empty());
+        PeerConfig::remove(&id);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn lan_card_connects_to_advertised_port_with_original_id_and_password(
     ) -> hbb_common::ResultType<()> {
         use hbb_common::sha2::{Digest, Sha256};

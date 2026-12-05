@@ -975,7 +975,7 @@ _connectDialog(
   var rememberPassword = false;
   if (passwordController != null) {
     rememberPassword =
-        await bind.sessionGetRemember(sessionId: sessionId) ?? false;
+        await bind.sessionGetRemember(sessionId: sessionId) ?? true;
   }
   if (osUsernameController != null) {
     osUsernameController.addListener(() {

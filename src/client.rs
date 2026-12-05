@@ -2853,7 +2853,7 @@ pub struct LoginConfigHandler {
     pub is_terminal_admin: bool,
     hash: Hash,
     password: Vec<u8>, // remember password for reconnect
-    pub remember: bool,
+    pub(super) remember: Option<bool>,
     login_method: login_method::LoginMethod,
     pub(crate) lan_endpoint: Option<SocketAddr>,
     config: PeerConfig,
@@ -2983,7 +2983,7 @@ impl LoginConfigHandler {
         let config = self.load_config();
         self.requested_relay = force_relay;
         self.configure_relay_for_round(false, &config);
-        self.remember = !config.password.is_empty();
+        self.remember = None;
         self.config = config;
 
         let conn_token = conn_token
@@ -3702,7 +3702,7 @@ impl LoginConfigHandler {
         config.info = serde;
         let password = self.password.clone();
         let password0 = config.password.clone();
-        let remember = self.remember;
+        let remember = self.remember.unwrap_or(!self.config.password.is_empty());
         let hash = self.hash.clone();
         if remember && !self.skips_saved_password() {
             // remember is true: use PeerConfig password or ui login
@@ -4902,7 +4902,7 @@ pub async fn handle_login_from_ui(
         hasher.update(password);
         hasher.update(&lc.read().unwrap().hash.salt);
         let res = hasher.finalize();
-        lc.write().unwrap().remember = remember;
+        lc.write().unwrap().remember = Some(remember);
         res[..].into()
     };
     lc.write().unwrap().password = hash_password.clone();
