@@ -60,7 +60,9 @@ void main() {
   final binding = _Binding();
   final discovery = {
     'id': id,
-    'username': '工作站',
+    'username': 'Administrator',
+    'hostname': '海珠4-美工c',
+    'lanName': '工作站',
     'ip': '192.0.2.10',
     'lanEndpoint': '192.0.2.10:2888',
     'lanOnline': 'true'
@@ -70,6 +72,15 @@ void main() {
     isTest = true;
     platformFFI.setBindingForTesting(binding);
     await initGlobalFFI();
+  });
+
+  test('LAN titles use aliases, advertised names and legacy hostnames in order', () {
+    expect(Peer.fromJson({...discovery, 'alias': '工作室'}).deviceName, '工作室');
+    expect(Peer.fromJson(discovery).deviceName, '工作站');
+    final legacy = Map.of(discovery)..remove('lanName');
+    expect(Peer.fromJson(legacy).deviceName, '海珠4-美工c');
+    expect(Peer.fromJson({...legacy, 'hostname': ''}).deviceName, 'Administrator');
+    expect(Peer.fromJson({...legacy, 'hostname': '', 'username': ''}).deviceName, id);
   });
 
   Future<void> load(Peers model, Map<String, String> row) async {
@@ -92,7 +103,7 @@ void main() {
     }
     await load(lan, {
       ...discovery,
-      'username': '客厅',
+      'lanName': '客厅',
       'ip': '192.0.2.11',
       'lanEndpoint': '',
       'lanOnline': 'false'

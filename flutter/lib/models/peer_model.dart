@@ -56,7 +56,7 @@ class Peer {
   set online(bool value) => _serverOnline = value;
 
   String get deviceName {
-    for (final name in [alias, lanName, username, hostname]) {
+    for (final name in [alias, lanName, hostname, username]) {
       if (name.isNotEmpty) return name;
     }
     return id;
@@ -93,7 +93,12 @@ class Peer {
     if (json.containsKey('lanOnline')) {
       lanOnline = json['lanOnline'] == 'true';
       lanIp = json['ip'] ?? '';
-      lanName = username;
+      final announced = json['lanName'] as String? ?? '';
+      lanName = announced.isNotEmpty
+          ? announced
+          : hostname.isNotEmpty
+              ? hostname
+              : username;
       lanEndpoint = json['lanEndpoint'] ?? '';
     }
   }

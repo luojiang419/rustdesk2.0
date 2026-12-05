@@ -881,11 +881,18 @@ pub fn get_lan_peers() -> Vec<HashMap<&'static str, String>> {
         .iter()
         .map(|peer| {
             let endpoint = online.get(&peer.id).copied().flatten();
+            let alias = if PeerConfig::exists(&peer.id) {
+                get_peer_option(peer.id.clone(), "alias".to_owned())
+            } else {
+                String::new()
+            };
             HashMap::<&str, String>::from_iter([
                 ("id", peer.id.clone()),
                 ("ip", endpoint.map(|addr| addr.ip().to_string()).or_else(|| peer.ip_mac.keys().min().cloned()).unwrap_or_default()),
                 ("lanEndpoint", endpoint.map(|addr| addr.to_string()).unwrap_or_default()),
                 ("lanOnline", online.contains_key(&peer.id).to_string()),
+                ("lanName", peer.device_name.clone()),
+                ("alias", alias),
                 ("username", peer.username.clone()),
                 ("hostname", peer.hostname.clone()),
                 ("platform", peer.platform.clone()),

@@ -42,12 +42,12 @@ pub(super) fn is_online(id: &str) -> bool {
 }
 
 #[cfg(not(target_os = "ios"))]
-fn device_name() -> String {
-    let name = Config::get_option("lan-device-name");
-    if name.trim().is_empty() {
-        crate::platform::get_active_username()
+pub(super) fn default_device_name() -> String {
+    let preset = Config::get_option(base::config::keys::OPTION_PRESET_DEVICE_NAME);
+    if preset.is_empty() {
+        crate::common::hostname()
     } else {
-        name
+        preset
     }
 }
 
@@ -78,12 +78,20 @@ pub(super) fn start_listening() -> ResultType<()> {
                                 if hostname == "localhost" {
                                     hostname = "unknown".to_owned();
                                 }
+                                let configured = Config::get_option("lan-device-name");
+                                let device_name = if configured.is_empty() {
+                                    default_device_name()
+                                } else {
+                                    configured
+                                };
                                 let peer = PeerDiscovery {
                                     cmd: "pong".to_owned(),
                                     mac: get_mac(&self_addr),
                                     id,
                                     hostname,
-                                    username: device_name(),
+                                    // Earlier RUSTDESK2 clients read the display name from username.
+                                    username: device_name.clone(),
+                                    device_name,
                                     misc: crate::rendezvous_mediator::direct_listen_port()
                                         .to_string(),
                                     platform: whoami::platform().to_string(),
@@ -196,6 +204,7 @@ fn merge_scan(
     for old in cached.iter_mut() {
         if let Some(peer) = found.remove(&old.id) {
             changed |= !old.online
+                || old.device_name != peer.device_name
                 || old.username != peer.username
                 || old.hostname != peer.hostname
                 || old.platform != peer.platform
@@ -422,10 +431,11 @@ fn wait_response(socket: UdpSocket, tx: mpsc::Sender<Reply>) -> ResultType<()> {
         }
         // Official clients omit the port even when their direct listener is enabled.
         // Our clients explicitly advertise zero when they have no listener.
+        let advertised_port = peer.misc.parse::<u16>().ok();
         let port = if peer.misc.is_empty() {
             Some((config::RELAY_PORT + 1) as u16)
         } else {
-            peer.misc.parse::<u16>().ok().filter(|port| *port != 0)
+            advertised_port.filter(|port| *port != 0)
         };
         let endpoint = port.map(|port| SocketAddr::new(addr.ip(), port));
         tx.send(Reply {
@@ -433,6 +443,12 @@ fn wait_response(socket: UdpSocket, tx: mpsc::Sender<Reply>) -> ResultType<()> {
             peer: config::DiscoveryPeer {
                 id: peer.id,
                 ip_mac: HashMap::from([(addr.ip().to_string(), peer.mac)]),
+                // Earlier RUSTDESK2 replies included a numeric port and put the LAN name in username.
+                device_name: if peer.device_name.is_empty() && advertised_port.is_some() {
+                    peer.username.clone()
+                } else {
+                    peer.device_name
+                },
                 username: peer.username,
                 hostname: peer.hostname,
                 platform: peer.platform,
@@ -523,11 +539,15 @@ mod tests {
                 cmd: "pong".into(),
                 id: id.into(),
                 misc: misc.into(),
+                hostname: "lab-host".into(),
+                username: "legacy-name".into(),
                 ..Default::default()
             });
             peer_socket.send_to(&message.write_to_bytes()?, receiver.local_addr()?)?;
         }
-        let (_, online) = collect_peers(spawn_wait_responses(vec![receiver]));
+        let (found, online) = collect_peers(spawn_wait_responses(vec![receiver]));
+        assert!(found["123456789"].device_name.is_empty());
+        assert_eq!(found["123456790"].device_name, "legacy-name");
         assert_eq!(online.len(), 3);
         assert_eq!(online["123456789"], Some("127.0.0.1:21118".parse()?));
         assert_eq!(online["123456790"], None);
@@ -544,7 +564,9 @@ mod tests {
         reply.set_peer_discovery(PeerDiscovery {
             cmd: "pong".into(),
             id: "123456789".into(),
-            username: "Studio".into(),
+            username: "Administrator".into(),
+            device_name: "Studio".into(),
+            hostname: "test-machine".into(),
             misc: "2888".into(),
             platform: "Windows".into(),
             ..Default::default()
@@ -562,7 +584,9 @@ mod tests {
         assert_eq!(online["123456789"], Some("127.0.0.1:2888".parse()?));
         assert!(merge_scan(&mut cached, found));
         assert_eq!(cached.len(), 1);
-        assert_eq!(cached[0].username, "Studio");
+        assert_eq!(cached[0].device_name, "Studio");
+        assert_eq!(cached[0].hostname, "test-machine");
+        assert_eq!(cached[0].username, "Administrator");
         assert!(cached[0].ip_mac.contains_key("127.0.0.1"));
         assert!(merge_scan(&mut cached, HashMap::new()));
         assert!(!cached[0].online);

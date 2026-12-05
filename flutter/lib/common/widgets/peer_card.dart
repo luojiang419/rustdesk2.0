@@ -1055,6 +1055,7 @@ abstract class BasePeerCard extends StatelessWidget {
                   showToast(translate('Successful'));
                   _update();
                 }
+                if (tab != PeerTabIndex.lan) await bind.mainLoadLanPeers();
               }
             });
       },

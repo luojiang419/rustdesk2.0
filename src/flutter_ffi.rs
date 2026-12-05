@@ -2774,6 +2774,10 @@ pub fn main_get_printer_names() -> SyncReturn<String> {
 
 pub fn main_get_common(key: String) -> String {
     #[cfg(not(target_os = "ios"))]
+    if key == "lan-default-device-name" {
+        return crate::lan::default_device_name();
+    }
+    #[cfg(not(target_os = "ios"))]
     if key == "active-username" {
         return crate::platform::get_active_username();
     }

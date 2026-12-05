@@ -846,6 +846,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Forced relay requires a device ID", "强制中继连接需要设备 ID"),
         ("Offline", "离线"),
         ("Looking for devices on your local network", "正在查找同一局域网内已开启发现的设备"),
+        ("Default device name", "默认设备名称"),
         ("Use computer username", "使用计算机用户名"),
     ].iter().cloned().collect();
 }

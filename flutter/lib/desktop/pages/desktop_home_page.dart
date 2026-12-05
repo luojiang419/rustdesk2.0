@@ -52,7 +52,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   bool isCardClosed = false;
   static const _nameOption = 'lan-device-name';
   String _deviceName = '';
-  String _username = '';
+  String _defaultDeviceName = '';
 
   final RxBool _editHover = false.obs;
   final RxBool _block = false.obs;
@@ -200,7 +200,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       context: context,
       builder: (_) => DeviceInputDialog(
         title: translate('Device name'),
-        detail: "${translate('Use computer username')} · $_username",
+        detail: "${translate('Default device name')} · $_defaultDeviceName",
         initialValue: _deviceName,
       ),
     );
@@ -211,7 +211,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   }
 
   Widget _buildDeviceIdentity(BuildContext context) {
-    final name = _deviceName.isEmpty ? _username : _deviceName;
+    final name = _deviceName.isEmpty ? _defaultDeviceName : _deviceName;
     return ListTile(
       contentPadding: const EdgeInsets.fromLTRB(14, 6, 6, 4),
       title: Text(translate('Device name'),
@@ -686,8 +686,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   void initState() {
     super.initState();
     _deviceName = bind.mainGetOptionSync(key: _nameOption);
-    bind.mainGetCommon(key: 'active-username').then((name) {
-      if (mounted) setState(() => _username = name);
+    bind.mainGetCommon(key: 'lan-default-device-name').then((name) {
+      if (mounted) setState(() => _defaultDeviceName = name);
     });
     _updateTimer = periodic_immediate(const Duration(seconds: 1), () async {
       await gFFI.serverModel.fetchID();
