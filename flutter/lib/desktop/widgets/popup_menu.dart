@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:core';
 
+import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderListBody;
 import 'package:get/get.dart';
@@ -446,6 +447,7 @@ class MenuEntrySubRadios<T> extends MenuEntryBase<T> {
 enum SwitchType {
   sswitch,
   scheckbox,
+  compact,
 }
 
 typedef SwitchGetter = Future<bool> Function();
@@ -513,6 +515,22 @@ abstract class MenuEntrySwitchBase<T> extends MenuEntryBase<T> {
                       child: Transform.scale(
                           scale: MenuConfig.iconScale,
                           child: Obx(() {
+                            if (switchType == SwitchType.compact) {
+                              return FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: CupertinoSwitch(
+                                  value: curOption.value,
+                                  activeTrackColor:
+                                      Theme.of(context).colorScheme.primary,
+                                  onChanged: isEnabled
+                                      ? (v) {
+                                          tryPop(context);
+                                          setOption(v);
+                                        }
+                                      : null,
+                                ),
+                              );
+                            }
                             if (switchType == SwitchType.sswitch) {
                               return Switch(
                                 value: curOption.value,

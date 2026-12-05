@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/device_input_dialog.dart';
@@ -13,6 +15,18 @@ import 'package:provider/provider.dart';
 
 class _Binding extends Fake implements RustdeskImpl {
   List<String> favorites = [];
+  final writes = <String>[];
+  Completer<void>? pendingWrite;
+  @override
+  Future<void> mainSetPeerOption(
+      {required String id,
+      required String key,
+      required String value,
+      dynamic hint}) async {
+    writes.add(value);
+    await pendingWrite?.future;
+  }
+
   @override
   String translate(
           {required String name, required String locale, dynamic hint}) =>
@@ -21,6 +35,8 @@ class _Binding extends Fake implements RustdeskImpl {
   String mainGetLocalOption({required String key, dynamic hint}) => '';
   @override
   String getLocalFlutterOption({required String k, dynamic hint}) => '';
+  @override
+  bool isCustomClient({dynamic hint}) => false;
   @override
   bool isDisableAb({dynamic hint}) => false;
   @override
@@ -113,7 +129,7 @@ void main() {
                     child:
                         DiscoveredPeerCard(peer: Peer.fromJson(discovery)))))));
     expect(find.text('192.0.2.10'), findsOneWidget);
-    expect(find.text('Online'), findsOneWidget);
+    expect(find.text('LAN · Online'), findsOneWidget);
     await tester.tap(find.byTooltip('Add to Favorites'));
     await tester.pumpAndSettle();
     expect(binding.favorites, [id]);
@@ -121,8 +137,28 @@ void main() {
     await tester.tap(find.byIcon(Icons.more_vert));
     await tester.pumpAndSettle();
     expect(find.text('Connect via public server'), findsOneWidget);
+    final toggle = find.byType(CupertinoSwitch);
+    binding.pendingWrite = Completer<void>();
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(tester.widget<CupertinoSwitch>(toggle).value, isTrue);
+    expect(find.text('Relay · Online'), findsOneWidget);
+    await tester.tap(find.text('Always connect via relay'));
+    await tester.pump();
+    expect(tester.widget<CupertinoSwitch>(toggle).value, isFalse);
+    expect(find.text('LAN · Online'), findsOneWidget);
+    expect(binding.writes, ['Y']);
+    binding.pendingWrite!.complete();
+    await tester.pumpAndSettle();
+    expect(binding.writes, ['Y', '']);
     await tester.tapAt(const Offset(790, 590));
     await tester.pumpAndSettle();
+    for (final entry
+        in {'direct': 'P2P', 'relay': 'Relay', '': 'LAN'}.entries) {
+      updatePeerRoute({'id': id, 'connection': 'desktop', 'route': entry.key});
+      await tester.pump();
+      expect(find.text('${entry.value} · Online'), findsOneWidget);
+    }
     await tester.tap(find.text('工作站'));
     await tester.pumpAndSettle();
     expect(find.text('Direct IP Access · 192.0.2.10:2888'), findsOneWidget);
@@ -133,6 +169,19 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(find.byType(DeviceInputDialog), findsNothing);
+  });
+
+  test('an address favorite uses its discovered device ID for forced relay',
+      () async {
+    await load(gFFI.lanPeersModel, discovery);
+    final endpoint = discovery['lanEndpoint']!;
+    await load(gFFI.favoritePeersModel, {'id': endpoint});
+    final peer = gFFI.favoritePeersModel.peers.single;
+    expect(peer.connectionId(false), endpoint);
+    expect(peer.connectionId(true), id);
+    updatePeerRoute({'id': id, 'connection': 'remote', 'route': 'relay'});
+    expect(peer.activeRoute, PeerRoute.relay);
+    updatePeerRoute({'id': id, 'connection': 'remote', 'route': ''});
   });
 
   testWidgets(

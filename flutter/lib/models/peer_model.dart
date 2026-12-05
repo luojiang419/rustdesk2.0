@@ -44,6 +44,13 @@ class Peer {
   String lanIp = '';
   String lanEndpoint = '';
   String lanName = '';
+  String? lanPeerId;
+
+  PeerRoute? get activeRoute => activePeerRoute(id) ??
+      (lanPeerId == null || lanPeerId == id ? null : activePeerRoute(lanPeerId!));
+
+  // An address-based favorite needs the discovered device ID to use a relay.
+  String connectionId(bool forceRelay) => forceRelay ? lanPeerId ?? id : id;
 
   bool get online => lanOnline == true || _serverOnline;
   set online(bool value) => _serverOnline = value;
@@ -211,6 +218,7 @@ class Peer {
     peer.lanName = other.lanName;
     peer.lanIp = other.lanIp;
     peer.lanEndpoint = other.lanEndpoint;
+    peer.lanPeerId = other.lanPeerId;
     return peer;
   }
 }
@@ -342,10 +350,12 @@ class Peers extends ChangeNotifier {
       final name = lan?.lanName ?? '';
       final ip = lan?.lanIp ?? '';
       if (peer.lanOnline != lan?.lanOnline ||
+          peer.lanPeerId != lan?.id ||
           peer.lanName != name ||
           peer.lanIp != ip ||
           peer.lanEndpoint != endpoint) {
         peer.lanOnline = lan?.lanOnline;
+        peer.lanPeerId = lan?.id;
         peer.lanName = name;
         peer.lanIp = ip;
         peer.lanEndpoint = endpoint;

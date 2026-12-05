@@ -13,6 +13,7 @@ import 'package:provider/provider.dart';
 import '../../common.dart';
 import '../../common/formatter/id_formatter.dart';
 import '../../models/peer_model.dart';
+import '../../models/peer_relay_preference.dart';
 import '../../models/platform_model.dart';
 import '../../desktop/widgets/material_mod_popup_menu.dart' as mod_menu;
 import '../../desktop/widgets/popup_menu.dart';
@@ -69,21 +70,29 @@ class _PeerCardState extends State<_PeerCard>
 
   Future<void> _openDevice(Peer peer) async {
     final endpoint = peer.lanEndpoint;
+    final relay = PeerRelayPreference.forPeer(peer.id);
     final password = await showDialog<String>(
       context: context,
       builder: (_) => DeviceInputDialog(
         title: peer.deviceName,
-        detail: endpoint.isNotEmpty
-            ? "${translate('Direct IP Access')} · $endpoint"
-            : peer.lanIp.isEmpty
-                ? formatID(peer.id)
-                : peer.lanIp,
+        detail: relay.selected.value
+            ? "${translate('Relay')} · ${formatID(peer.id)}"
+            : endpoint.isNotEmpty
+                ? "${translate('Direct IP Access')} · $endpoint"
+                : peer.lanIp.isEmpty
+                    ? formatID(peer.id)
+                    : peer.lanIp,
         password: true,
       ),
     );
     if (password != null && mounted) {
-      await connect(context, peer.id,
-          password: password, lanEndpoint: endpoint);
+      await relay.pending;
+      if (!mounted) return;
+      final target = peer.connectionId(relay.selected.value);
+      await connect(context, target,
+          password: password,
+          lanEndpoint: endpoint,
+          forceRelay: target != peer.id);
     }
   }
 
@@ -180,7 +189,7 @@ class _PeerCardState extends State<_PeerCard>
     final name = _deviceCard
         ? [
             if (peer.lanIp.isNotEmpty) peer.lanIp,
-            translate(peer.online ? 'Online' : 'Offline')
+            _statusText(peer)
           ].join(' · ')
         : hideUsernameOnCard == true
             ? peer.hostname
@@ -342,9 +351,27 @@ class _PeerCardState extends State<_PeerCard>
     }).catchError((Object error) => showToast(error.toString()));
   }
 
+  String _statusText(Peer peer) {
+    final active = peer.activeRoute;
+    if (!peer.online && active == null) return translate('Offline');
+    final forced = !isWeb && PeerRelayPreference.forPeer(peer.id).selected.value;
+    final String route;
+    if (forced || active == PeerRoute.relay) {
+      route = translate('Relay');
+    } else if (active == PeerRoute.lan ||
+        (active == null && peer.lanOnline == true)) {
+      route = 'LAN';
+    } else if (active == PeerRoute.direct) {
+      route = 'P2P';
+    } else {
+      route = translate('P2P preferred');
+    }
+    return '$route · ${translate('Online')}';
+  }
+
   Widget _deviceGridCard(Peer peer) {
     final theme = Theme.of(context);
-    final online = peer.online;
+    final online = peer.online || peer.activeRoute != null;
     final ink = theme.colorScheme.onSurface;
     final statusColor = online
         ? (theme.brightness == Brightness.dark
@@ -411,7 +438,7 @@ class _PeerCardState extends State<_PeerCard>
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Icon(Icons.circle, size: 6, color: statusColor),
                 const SizedBox(width: 4),
-                Text(translate(online ? 'Online' : 'Offline'),
+                Text(_statusText(peer),
                     style: TextStyle(fontSize: 11, color: statusColor)),
               ]),
             ),
@@ -720,9 +747,14 @@ abstract class BasePeerCard extends StatelessWidget {
         MenuEntryButton<String>(
           childBuilder: (style) =>
               Text(translate('Connect via public server'), style: style),
-          proc: () => connect(context, '${peer.id}@public',
-              forceRelay:
-                  mainGetPeerBoolOptionSync(peer.id, kOptionForceAlwaysRelay)),
+          proc: () async {
+            final relay = PeerRelayPreference.forPeer(peer.id);
+            await relay.pending;
+            if (context.mounted) {
+              connect(context, '${peer.id}@public',
+                  forceRelay: relay.selected.value);
+            }
+          },
           padding: menuPadding,
           dismissOnClicked: true,
         ),
@@ -984,28 +1016,21 @@ abstract class BasePeerCard extends StatelessWidget {
           : await _openInTabsAction(id);
 
   @protected
-  Future<bool> _isForceAlwaysRelay(String id) async {
-    return option2bool(kOptionForceAlwaysRelay,
-        (await bind.mainGetPeerOption(id: id, key: kOptionForceAlwaysRelay)));
-  }
-
-  @protected
   Future<MenuEntryBase<String>> _forceAlwaysRelayAction(String id) async {
-    return MenuEntrySwitch<String>(
-      switchType: SwitchType.scheckbox,
+    final relay = PeerRelayPreference.forPeer(id);
+    await relay.initialized;
+    return MenuEntrySwitch2<String>(
+      switchType: SwitchType.compact,
       text: translate('Always connect via relay'),
-      getter: () async {
-        return await _isForceAlwaysRelay(id);
-      },
+      getter: () => relay.selected,
       setter: (bool v) async {
-        await bind.mainSetPeerOption(
-            id: id,
-            key: kOptionForceAlwaysRelay,
-            value: bool2option(kOptionForceAlwaysRelay, v));
-        showToast(translate('Successful'));
+        try {
+          await relay.set(v);
+        } catch (error) {
+          showToast(error.toString());
+        }
       },
       padding: menuPadding,
-      dismissOnClicked: true,
     );
   }
 
@@ -1746,7 +1771,12 @@ void connectInPeerTab(BuildContext context, Peer peer, PeerTabIndex tab,
       }
     }
   }
-  connect(context, peer.id,
+  final relay = isWeb ? null : PeerRelayPreference.forPeer(peer.id);
+  await relay?.pending;
+  if (!context.mounted) return;
+  final target = peer.connectionId(relay?.selected.value == true);
+  connect(context, target,
+      forceRelay: target != peer.id,
       lanEndpoint: peer.lanEndpoint,
       loginMethod: loginMethod,
       password: password,
