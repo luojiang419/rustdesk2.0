@@ -94,6 +94,61 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('profile editor preserves focus and composing text during refresh',
+      (tester) async {
+    final binding = _ServerBinding()
+      ..profiles = '[{"id":"a","name":"Office","idServer":"server.test","enabled":false}]';
+    platformFFI.setBindingForTesting(binding);
+    final overlay = OverlayKeyState();
+    final manager = OverlayDialogManager()..setOverlayState(overlay);
+    addTearDown(manager.dismissAll);
+    await tester.pumpWidget(MaterialApp(
+      home: Overlay(key: overlay.key, initialEntries: [
+        OverlayEntry(builder: (_) => const Scaffold()),
+      ]),
+    ));
+    showServerSettings(manager, (callback) => callback());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Edit'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    final name = find.byType(EditableText).first;
+    await tester.showKeyboard(name);
+    const composing = TextEditingValue(
+      text: 'Office-bei',
+      selection: TextSelection.collapsed(offset: 10),
+      composing: TextRange(start: 7, end: 10),
+    );
+    tester.testTextInput.updateEditingValue(composing);
+    await tester.pump();
+    // The server list and its editor occupy separate overlay entries.
+    final scope = FocusScope.of(tester.element(name));
+    for (final dialog in tester.elementList(find.byType(CustomAlertDialog))) {
+      dialog.markNeedsBuild();
+      await tester.pump();
+      await tester.pump();
+    }
+    expect(FocusScope.of(tester.element(name)), same(scope));
+    final field = tester.widget<EditableText>(name);
+    expect(field.focusNode.hasPrimaryFocus, isTrue);
+    expect(field.controller.value, composing);
+    tester.testTextInput.updateEditingValue(const TextEditingValue(
+      text: 'Office-北京',
+      selection: TextSelection.collapsed(offset: 9),
+    ));
+    await tester.pump();
+    expect(field.controller.text, 'Office-北京');
+    await tester.showKeyboard(find.byType(EditableText).at(1));
+    field.focusNode.requestFocus();
+    await tester.pump();
+    expect(field.controller.selection, const TextSelection.collapsed(offset: 9));
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(serverProfilesFromJson(binding.profiles).single.name, 'Office');
+    manager.dismissAll();
+    await tester.pumpAndSettle();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   testWidgets('exports all profiles to the clipboard without modifying them',
       (tester) async {
     final binding = _ServerBinding()
