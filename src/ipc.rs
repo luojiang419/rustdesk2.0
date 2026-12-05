@@ -877,6 +877,16 @@ async fn handle(data: Data, stream: &mut Connection) {
                 crate::server::input_service::fix_key_down_timeout_at_exit();
                 if is_server() {
                     let _ = privacy_mode::turn_off_privacy(0, Some(PrivacyModeState::OffByPeer));
+                    #[cfg(windows)]
+                    match tokio::task::spawn_blocking(
+                        crate::virtual_display_manager::amyuni_idd::plug_out_wireless_monitor,
+                    )
+                    .await
+                    {
+                        Ok(Ok(())) => {}
+                        Ok(Err(err)) => log::error!("Failed to release wireless display: {}", err),
+                        Err(err) => log::error!("Wireless display cleanup task failed: {}", err),
+                    }
                 }
                 #[cfg(any(target_os = "macos", target_os = "linux"))]
                 if crate::is_main() {
@@ -964,6 +974,8 @@ async fn handle(data: Data, stream: &mut Connection) {
                 let value;
                 if name == "id" {
                     value = Some(Config::get_id());
+                } else if name == "wireless-display-public-key" {
+                    value = Some(crate::encode64(Config::get_key_pair().1));
                 } else if name == "temporary-password" {
                     value = match tokio::task::spawn_blocking(
                         crate::connection_password::temporary_password,

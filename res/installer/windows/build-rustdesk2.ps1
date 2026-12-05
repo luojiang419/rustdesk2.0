@@ -27,6 +27,18 @@ try {
     $version = (Get-Item (Join-Path $releaseDir 'RUSTDESK2.0.exe')).VersionInfo.FileVersion.Split('+')[0]
     New-Item -ItemType Directory -Path $payloadDir, $msiDir, $outputDir -Force | Out-Null
     Copy-Item -Path (Join-Path $releaseDir '*') -Destination $payloadDir -Recurse
+    $displayArchive = Join-Path $stageRoot 'usbmmidd_v2.zip'
+    Invoke-WebRequest 'https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip' -OutFile $displayArchive
+    if ((Get-FileHash -LiteralPath $displayArchive -Algorithm SHA256).Hash -ne '629B51E9944762BAE73948171C65D09A79595CF4C771A82EBC003FBBA5B24F51') {
+        throw 'Amyuni 虚拟显示驱动包校验失败。'
+    }
+    $displayExtract = Join-Path $stageRoot 'virtual-display'
+    Expand-Archive -LiteralPath $displayArchive -DestinationPath $displayExtract
+    $displayPayload = Join-Path $payloadDir 'usbmmidd_v2'
+    New-Item -ItemType Directory -Path $displayPayload -Force | Out-Null
+    foreach ($entry in @('License.txt', 'usbmmIdd.inf', 'usbmmidd.cat', 'x64')) {
+        Copy-Item -LiteralPath (Join-Path $displayExtract "usbmmidd_v2/$entry") -Destination $displayPayload -Recurse -Force
+    }
     $msiSource = Join-Path $projectRoot 'res/msi'
     & robocopy $msiSource $msiDir /E /XD bin obj .vs packages (Join-Path $msiSource 'x64') (Join-Path $msiSource 'CustomActions/x64') /NFL /NDL /NJH /NJS
     if ($LASTEXITCODE -ge 8) { throw 'MSI 源码复制失败。' }

@@ -84,7 +84,7 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
           page: TcpTunnelPage(
               key: const ValueKey(kTabLabelTcpTunnelPage),
               model: tunnelModel)));
-      if (isMacOS) {
+      if (isMacOS || isWindows) {
         tabController.add(TabInfo(
             key: kTabLabelWirelessDisplayPage,
             label: kTabLabelWirelessDisplayPage,
@@ -115,7 +115,7 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!bind.isIncomingOnly()) {
         tunnelModel.restore();
-        if (isMacOS) {
+        if (isMacOS || isWindows) {
           bind.mainGetCommon(key: 'wireless-display:desktop-start');
         }
       }

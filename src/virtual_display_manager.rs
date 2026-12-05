@@ -420,6 +420,7 @@ pub mod amyuni_idd {
     lazy_static::lazy_static! {
         static ref LOCK: Arc<Mutex<()>> = Default::default();
         static ref LAST_PLUG_IN_HEADLESS_TIME: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
+        static ref WIRELESS_MONITOR: Mutex<bool> = Mutex::new(false);
     }
     const VIRTUAL_DISPLAY_MAX_COUNT: usize = 4;
     // The count of virtual displays plugged in.
@@ -583,10 +584,13 @@ pub mod amyuni_idd {
         add: bool,
         is_driver_async_installed: bool,
         wait_timeout: Option<Duration>,
+        reset_default_mode: bool,
     ) -> ResultType<()> {
         let timeout = Duration::from_secs(3);
         let now = Instant::now();
-        let reg_connectivity_old = reg_display_settings::read_reg_connectivity();
+        let old_connectivity = reset_default_mode
+            .then(reg_display_settings::read_reg_connectivity)
+            .and_then(Result::ok);
         loop {
             match plug_monitor_(add, wait_timeout) {
                 Ok(_) => {
@@ -608,9 +612,9 @@ pub mod amyuni_idd {
             }
         }
         // Workaround for the issue that we can't set the default the resolution.
-        if let Ok(old_connectivity_old) = reg_connectivity_old {
+        if let Some(old_connectivity) = old_connectivity {
             std::thread::spawn(move || {
-                try_reset_resolution_on_first_plug_in(old_connectivity_old.len(), 1920, 1080);
+                try_reset_resolution_on_first_plug_in(old_connectivity.len(), 1920, 1080);
             });
         }
 
@@ -638,6 +642,7 @@ pub mod amyuni_idd {
     }
 
     pub fn plug_in_headless() -> ResultType<()> {
+        let _monitor = other_amyuni_operation()?;
         let mut tm = LAST_PLUG_IN_HEADLESS_TIME.lock().unwrap();
         if let Some(tm) = &mut *tm {
             if tm.elapsed() < Duration::from_secs(3) {
@@ -653,10 +658,11 @@ pub mod amyuni_idd {
             bail!("Failed to install driver.");
         }
 
-        plug_in_monitor_(true, is_async, Some(Duration::from_millis(3_000)))
+        plug_in_monitor_(true, is_async, Some(Duration::from_millis(3_000)), true)
     }
 
     pub fn plug_in_monitor() -> ResultType<()> {
+        let _monitor = other_amyuni_operation()?;
         let mut is_async = false;
         if let Err(e) = check_install_driver(&mut is_async) {
             log::error!("Failed to install driver: {}", e);
@@ -667,7 +673,53 @@ pub mod amyuni_idd {
             bail!("There are already {VIRTUAL_DISPLAY_MAX_COUNT} monitors plugged in.");
         }
 
-        plug_in_monitor_(true, is_async, None)
+        plug_in_monitor_(true, is_async, None, true)
+    }
+
+    fn other_amyuni_operation() -> ResultType<std::sync::MutexGuard<'static, bool>> {
+        let monitor = WIRELESS_MONITOR.lock().unwrap();
+        if *monitor {
+            bail!("Disconnect the wireless display before changing Amyuni displays.");
+        }
+        Ok(monitor)
+    }
+
+    pub fn plug_in_wireless_monitor() -> ResultType<String> {
+        let mut wireless = WIRELESS_MONITOR.lock().unwrap();
+        // The driver removes a monitor without a device index, so this session owns the only
+        // active Amyuni display. Displays provided by other drivers can stay connected.
+        if *wireless || get_monitor_count() != 0 {
+            bail!("Disconnect existing Amyuni displays before starting wireless display.");
+        }
+        let mut is_async = false;
+        check_install_driver(&mut is_async)?;
+        plug_in_monitor_(true, is_async, Some(Duration::from_secs(3)), false)?;
+        if let Some(name) = windows::get_device_names(Some(super::AMYUNI_IDD_DEVICE_STRING)).pop() {
+            *wireless = true;
+            return Ok(name.trim_end_matches('\0').to_owned());
+        }
+        if let Err(err) = plug_monitor_(false, None) {
+            log::error!("Failed to release the wireless display: {}", err);
+        }
+        bail!("The Amyuni wireless display did not appear in Windows.");
+    }
+
+    pub fn plug_out_wireless_monitor() -> ResultType<()> {
+        let mut wireless = WIRELESS_MONITOR.lock().unwrap();
+        if *wireless {
+            let count = get_monitor_count();
+            *wireless = false;
+            if count > 1 {
+                bail!("The wireless monitor cannot be removed while other Amyuni monitors are active.");
+            }
+            if count == 1 {
+                plug_monitor_(false, Some(Duration::from_secs(3)))?;
+                if get_monitor_count() != 0 {
+                    bail!("The Amyuni wireless display did not detach.");
+                }
+            }
+        }
+        Ok(())
     }
 
     fn privacy_initialization_capturer(reason: &str) -> ResultType<scrap::Capturer> {
@@ -828,6 +880,7 @@ pub mod amyuni_idd {
         if cancelled() {
             bail!("Privacy mode preparation cancelled.");
         }
+        let _monitor = other_amyuni_operation()?;
         if get_monitor_count() > 0 {
             finish_privacy_initialization()?;
             return Ok(None);
@@ -842,7 +895,7 @@ pub mod amyuni_idd {
         if get_monitor_count() == VIRTUAL_DISPLAY_MAX_COUNT {
             bail!("There are already {VIRTUAL_DISPLAY_MAX_COUNT} monitors plugged in.");
         }
-        plug_in_monitor_(true, is_async, Some(PRIVACY_MONITOR_TIMEOUT))?;
+        plug_in_monitor_(true, is_async, Some(PRIVACY_MONITOR_TIMEOUT), true)?;
         // Complete observation even if cancelled, so a retry can reuse the result.
         if let Err(error) = finish_privacy_initialization() {
             let cleanup = cleanup_prepared_monitor();
@@ -876,6 +929,7 @@ pub mod amyuni_idd {
     // `force_one` is used to forcibly plug out one virtual display managed by other processes
     //             if there're no virtual displays managed by RustDesk.
     pub fn plug_out_monitor(index: i32, force_all: bool, force_one: bool) -> ResultType<()> {
+        let _monitor = other_amyuni_operation()?;
         let plug_out_all = index == super::IDD_PLUG_OUT_ALL_INDEX;
         // If `plug_out_all and force_all` is true, forcibly plug out all virtual displays.
         // Though the driver may be controlled by other processes,

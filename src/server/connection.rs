@@ -418,7 +418,7 @@ pub struct Connection {
     #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     wireless_display_listener: bool,
     // Name of the virtual monitor created for this wireless display session.
-    wireless_display: Option<String>,
+    wireless_display: Option<crate::wireless_display::DisplayGuard>,
     lr: LoginRequest,
     // Authentication retries may update credentials, but not the requested session scope.
     // A digest, so no peer-controlled strings are retained.
@@ -547,8 +547,6 @@ impl Connection {
         #[cfg(target_os = "android")]
         let control_permissions = None;
         let _raii_id = raii::ConnectionID::new(id);
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let _wireless_display = crate::wireless_display::server::DisplayGuard(id);
         let _raii_control_permissions_id =
             raii::ControlPermissionsID::new(id, &control_permissions);
         let salt = Config::get_effective_permanent_password_salt();
@@ -2207,8 +2205,8 @@ impl Connection {
                         self.retina.set_displays(&displays);
                     }
                     // A separate primary lookup here could race with display hot-plug.
-                    self.display_idx = if let Some(name) = self.wireless_display.as_ref() {
-                        let Some(idx) = displays.iter().position(|d| &d.name == name) else {
+                    self.display_idx = if let Some(display) = self.wireless_display.as_ref() {
+                        let Some(idx) = displays.iter().position(|d| d.name == display.name) else {
                             self.send_login_error("Wireless display is unavailable").await;
                             return false;
                         };
@@ -2638,8 +2636,15 @@ impl Connection {
         self.require_2fa = None;
         // The phone requests its exact size after receiving the first frame.
         let (width, height) = (2400, 1080);
-        let name = match wd::plug_in(self.inner.id(), width, height) {
-            Ok(name) => name,
+        let conn_id = self.inner.id();
+        let display = match hbb_common::tokio::task::spawn_blocking(move || {
+            wd::plug_in(conn_id, width, height)
+        })
+        .await
+        .map_err(hbb_common::anyhow::Error::from)
+        .and_then(|result| result)
+        {
+            Ok(display) => display,
             Err(err) => {
                 log::error!("wireless display: {}", err);
                 self.send_login_error(format!("Failed to create the wireless display: {}", err))
@@ -2647,13 +2652,18 @@ impl Connection {
                 return Some(false);
             }
         };
-        // WindowServer exposes the display before its initial mode is ready.
+        // The display can be enumerated before its initial mode is ready.
         let ready = hbb_common::timeout(5000, async {
             loop {
                 if display_service::try_get_displays().is_ok_and(|all| {
                     all.iter().any(|d| {
                         let size = (d.width() as u32, d.height() as u32);
-                        d.name() == name && (size == (width, height) || size == (width / 2, height / 2))
+                        d.name() == display.name
+                            && if cfg!(windows) {
+                                size.0 > 1 && size.1 > 1
+                            } else {
+                                size == (width, height) || size == (width / 2, height / 2)
+                            }
                     })
                 }) {
                     break;
@@ -2666,7 +2676,7 @@ impl Connection {
             self.send_login_error("Wireless display did not become ready").await;
             return Some(false);
         }
-        self.wireless_display = Some(name);
+        self.wireless_display = Some(display);
         #[cfg(target_os = "macos")]
         if self.keyboard && !crate::platform::macos::is_process_trusted(false) {
             self.keyboard = false;
@@ -4823,10 +4833,10 @@ impl Connection {
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn change_resolution(&mut self, d: Option<usize>, r: &Resolution) {
-        if let Some(name) = self.wireless_display.as_deref() {
+        if let Some(display) = self.wireless_display.as_ref() {
             if d.is_none_or(|idx| idx == self.display_idx) {
-                if let Some(Err(err)) = crate::wireless_display::server::resize_if_ours(
-                    name,
+                if let Err(err) = crate::wireless_display::server::resize(
+                    display,
                     r.width as _,
                     r.height as _,
                 ) {

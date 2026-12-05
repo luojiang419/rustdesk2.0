@@ -24,6 +24,7 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
   final Set<String> _invited = {};
 
   bool get _enabled => _state['enabled'] == true;
+  String get _unavailable => _state['unavailable'] as String? ?? '';
 
   @override
   void initState() {
@@ -83,7 +84,7 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
           children: [
             _header(theme),
             const SizedBox(height: 12),
-            if (!bind.mainIsCanScreenRecording(prompt: false))
+            if (isMacOS && !bind.mainIsCanScreenRecording(prompt: false))
               OutlinedButton(
                 onPressed: () {
                   bind.mainIsCanScreenRecording(prompt: true);
@@ -92,7 +93,12 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
                 },
                 child: const Text('允许 Mac 屏幕录制'),
               ),
-            const Text('可用 Mac 键鼠操作扩展屏。手机触控和键盘操作需要 Mac 的辅助功能权限。'),
+            if (isMacOS)
+              const Text('可用 Mac 键鼠操作扩展屏。手机触控和键盘操作需要 Mac 的辅助功能权限。')
+            else if (_unavailable.isNotEmpty)
+              Text(_unavailable)
+            else
+              const Text('Windows 可连接一台无线副屏，分辨率按驱动支持的模式匹配。'),
             const SizedBox(height: 20),
             if (_error != null) _errorBanner(theme),
             if (_enabled)
@@ -150,7 +156,9 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
         const SizedBox(width: 8),
         Switch(
           value: _enabled,
-          onChanged: (v) => _call('desktop-set-enabled:${v ? 'Y' : 'N'}'),
+          onChanged: _state.isEmpty || _unavailable.isNotEmpty
+              ? null
+              : (v) => _call('desktop-set-enabled:${v ? 'Y' : 'N'}'),
         ),
       ],
     );

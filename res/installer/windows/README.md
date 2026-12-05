@@ -1,6 +1,6 @@
 # Windows 安装包构建
 
-在仓库根目录运行：
+在仓库根目录使用 PowerShell 7 运行：
 
 ```powershell
 ./res/installer/windows/build-rustdesk2.ps1
@@ -11,6 +11,8 @@
 构建使用当前 `RUSTDESK2.0.exe` 的版本号，以正式名称生成独立的 UpgradeCode，保留上游服务管理、安装状态注册表和卸载流程。原 `res/msi/` 中的生成草稿不会被预处理器覆盖，旧 `rustdesk2.0.iss` 不用于此 MSI 安装包。
 
 前提：Rust/MSVC、Flutter、Python、Visual Studio 2022 MSBuild，以及已有的项目依赖和 Flutter Rust Bridge 1.80.1 生成文件。构建按项目依赖使用 WiX 4.0.5，并从 NuGet 恢复原生工具库；打印适配 DLL 和驱动来自上游 driver release，按上游发布的 SHA256 校验后加入安装包。首次构建需要联网。
+
+Windows 无线副屏使用 Amyuni Technologies Inc. 的 USB Mobile Monitor 虚拟显示驱动。构建下载并校验驱动包，随包保留原始 `usbmmidd_v2/License.txt`。无线副屏主机需要 Windows 10 2004 或更新版本，使用 MSI 安装后由 `RUSTDESK2.0` 服务加载驱动。[上游驱动发布页](https://github.com/rustdesk-org/rdev/releases/tag/usbmmidd_v2)
 
 输出：
 
