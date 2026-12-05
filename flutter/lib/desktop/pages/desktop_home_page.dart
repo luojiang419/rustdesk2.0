@@ -404,7 +404,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           'Status',
           '发现 RUSTDESK2.0 新版本 ${rustdeskUpdater.info['latestVersion'] ?? ''}',
           'Update',
-          () => DesktopSettingPage.switch2page(SettingsTabKey.update),
+          rustdeskUpdater.openUpdate,
           closeButton: true);
     }
     if (!bind.isCustomClient() &&

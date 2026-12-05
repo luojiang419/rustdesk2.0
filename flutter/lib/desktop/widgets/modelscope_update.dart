@@ -14,20 +14,30 @@ class RustDeskUpdater {
   final info = <String, dynamic>{}.obs;
   final busy = false.obs;
   Timer? _periodic;
+  bool _promptOpen = false;
+  String? _promptedVersion;
+  int _operation = 0;
+
+  Future<Map<String, dynamic>> _read(String action) async {
+    final json = await bind.mainGetCommon(key: 'modelscope-update-$action');
+    return jsonDecode(json) as Map<String, dynamic>;
+  }
 
   Future<void> loadStatus() async {
-    final data =
-        jsonDecode(await bind.mainGetCommon(key: 'modelscope-update-status'))
-            as Map<String, dynamic>;
-    if (!data.containsKey('error')) info.value = data;
+    if (busy.value) return;
+    final operation = _operation;
+    final data = await _read('status');
+    if (operation == _operation && !data.containsKey('error')) {
+      info.value = data;
+    }
   }
 
   void initialize() {
-    _periodic?.cancel();
+    if (_periodic != null) return;
     Future<void> autoCheck() async {
       if (option2bool(kOptionEnableCheckUpdate,
           bind.mainGetLocalOption(key: kOptionEnableCheckUpdate))) {
-        await run('check');
+        await checkAndPrompt(automatic: true);
       }
     }
 
@@ -35,30 +45,122 @@ class RustDeskUpdater {
     _periodic = Timer.periodic(const Duration(hours: 6), (_) => autoCheck());
   }
 
-  Future<void> run(String action) async {
-    if (busy.value) return;
-    busy.value = true;
-    info['message'] = action == 'check' ? '正在检查魔塔更新' : '正在处理更新';
-    final poll = action.startsWith('download-')
-        ? Timer.periodic(const Duration(milliseconds: 300), (_) => loadStatus())
-        : null;
+  Future<bool> _run(String action) async {
+    _operation++;
+    Timer? poll;
+    if (action.startsWith('download-')) {
+      poll = Timer.periodic(const Duration(milliseconds: 300), (timer) async {
+        final data = await _read('status');
+        if (timer.isActive && data['phase'] == 'downloading') info.value = data;
+      });
+    }
     try {
-      final data =
-          jsonDecode(await bind.mainGetCommon(key: 'modelscope-update-$action'))
-              as Map<String, dynamic>;
+      final data = await _read(action);
       if (data.containsKey('error')) {
         info['message'] = data['error'];
         info['phase'] = 'error';
-      } else {
-        info.value = data;
-        stateGlobal.updateUrl.value =
-            data['available'] == true ? data['source'] as String : '';
+        return false;
       }
+      info.value = data;
+      stateGlobal.updateUrl.value =
+          data['available'] == true ? data['source'] as String : '';
+      return true;
     } catch (error) {
       info['message'] = '更新失败：$error';
       info['phase'] = 'error';
+      return false;
     } finally {
       poll?.cancel();
+    }
+  }
+
+  Future<void> checkAndPrompt({bool automatic = false}) async {
+    if (busy.value || _promptOpen) return;
+    busy.value = true;
+    info['message'] = '正在检查魔塔更新';
+    try {
+      if (!await _run('check') || info['available'] != true) return;
+      final version = info['latestVersion'] as String;
+      if (automatic && _promptedVersion == version) return;
+      if (info['downloaded'] != true && !await _run('download-$version')) {
+        return;
+      }
+    } finally {
+      busy.value = false;
+    }
+    await _showPrompt();
+  }
+
+  Future<void> openUpdate() async {
+    if (busy.value || _promptOpen) return;
+    if (info['downloaded'] == true) {
+      await _showPrompt();
+    } else {
+      await checkAndPrompt();
+    }
+  }
+
+  Future<void> _showPrompt() async {
+    final context = globalKey.currentState?.overlay?.context;
+    if (context == null) return;
+    final version = info['latestVersion'] as String;
+    final notes = info['notes'] as String? ?? '';
+    _promptedVersion = version;
+    _promptOpen = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => Obx(() {
+          final installing = busy.value || info['phase'] == 'installing';
+          return PopScope(
+            canPop: !installing,
+            child: AlertDialog(
+              title: Text('发现新版本 $version'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('更新包已准备好。点击立即更新将关闭 RUSTDESK2.0，安装完成后自动重新打开。'),
+                    if (notes.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(notes),
+                    ],
+                    if (installing || info['phase'] == 'error') ...[
+                      const SizedBox(height: 12),
+                      Text(info['message'] as String),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: installing ? null : () => Navigator.pop(context),
+                  child: const Text('稍后'),
+                ),
+                ElevatedButton(
+                  onPressed: installing ? null : () => _install(version),
+                  child: const Text('立即更新'),
+                ),
+              ],
+            ),
+          );
+        }),
+      );
+    } finally {
+      _promptOpen = false;
+    }
+  }
+
+  Future<void> _install(String version) async {
+    if (busy.value || info['phase'] == 'installing') return;
+    busy.value = true;
+    info['message'] = '正在准备安装更新';
+    try {
+      if (info['phase'] == 'error' && !await _run('download-$version')) return;
+      await _run('install-$version');
+    } finally {
       busy.value = false;
     }
   }
@@ -76,26 +178,6 @@ class _ModelScopeUpdatePageState extends State<ModelScopeUpdatePage> {
   void initState() {
     super.initState();
     rustdeskUpdater.loadStatus();
-  }
-
-  Future<void> _install() async {
-    final version = rustdeskUpdater.info['latestVersion'];
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('安装更新'),
-        content: Text('将更新至 $version，完成后自动重新打开 RUSTDESK2.0。'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('稍后')),
-          ElevatedButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('立即更新')),
-        ],
-      ),
-    );
-    if (confirmed == true) await rustdeskUpdater.run('install-$version');
   }
 
   @override
@@ -156,19 +238,13 @@ class _ModelScopeUpdatePageState extends State<ModelScopeUpdatePage> {
                           OutlinedButton(
                               onPressed: busy
                                   ? null
-                                  : () => rustdeskUpdater.run('check'),
+                                  : () => rustdeskUpdater.checkAndPrompt(),
                               child: const Text('检查更新')),
-                          if (available && !downloaded)
+                          if (available)
                             ElevatedButton(
-                                onPressed: busy
-                                    ? null
-                                    : () => rustdeskUpdater.run(
-                                        'download-${info['latestVersion']}'),
-                                child: const Text('下载更新')),
-                          if (available && downloaded)
-                            ElevatedButton(
-                                onPressed: busy ? null : _install,
-                                child: const Text('安装更新并重启')),
+                                onPressed:
+                                    busy ? null : rustdeskUpdater.openUpdate,
+                                child: Text(downloaded ? '安装更新' : '准备更新')),
                         ]),
                       ]);
                 }),

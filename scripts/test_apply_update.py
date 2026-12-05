@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -26,10 +27,13 @@ class ApplyUpdateTests(unittest.TestCase):
             script.write_text(source.read_text(encoding='utf-8'), encoding='utf-8-sig')
             process = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive',
                 '-ExecutionPolicy', 'Bypass', '-File', str(script), '-SessionPath', str(session)],
+                env={k: v for k, v in os.environ.items() if k.upper() != 'PSMODULEPATH'},
                 capture_output=True, timeout=30)
             self.assertEqual(process.returncode, 1, process.stderr)
             self.assertEqual(original.read_bytes(), b'current client')
-            self.assertEqual(json.loads(result.read_text(encoding='utf-8'))['status'], 'error')
+            receipt = json.loads(result.read_text(encoding='utf-8'))
+            self.assertEqual(receipt['status'], 'error')
+            self.assertIn('SHA-256', receipt['message'])
 
 
 if __name__ == '__main__':

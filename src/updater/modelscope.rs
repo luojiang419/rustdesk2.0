@@ -303,6 +303,8 @@ fn install(expected: &str) -> ResultType<UpdateInfo> {
     .concat();
     fs::write(&script, script_bytes)?;
     Command::new("powershell.exe")
+        // Let Windows PowerShell load its own modules when launched from pwsh.
+        .env_remove("PSModulePath")
         .creation_flags(0x08000000)
         .args([
             "-NoProfile",
