@@ -1856,6 +1856,33 @@ pub fn push_global_event(channel: &str, event: String) -> Option<bool> {
     Some(GLOBAL_EVENT_STREAM.read().unwrap().get(channel)?.add(event))
 }
 
+/// Associate the route with this transport, including overlapping reconnects to the same peer.
+pub(crate) fn report_peer_route(
+    id: String,
+    direct: bool,
+    stream_type: &str,
+) -> crate::SimpleCallOnReturn {
+    let connection = uuid::Uuid::new_v4();
+    let report = move |route: &str| {
+        let event = json!({
+            "name": "peer_route", "id": id, "connection": connection.to_string(), "route": route
+        });
+        push_global_event(APP_TYPE_MAIN, event.to_string());
+    };
+    let route = if !direct {
+        "relay"
+    } else if stream_type == Client::LAN_TCP {
+        "lan"
+    } else {
+        "direct"
+    };
+    report(route);
+    crate::SimpleCallOnReturn {
+        b: true,
+        f: Box::new(move || report("")),
+    }
+}
+
 #[inline]
 pub fn get_global_event_channels() -> Vec<String> {
     GLOBAL_EVENT_STREAM

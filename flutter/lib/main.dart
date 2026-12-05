@@ -29,6 +29,7 @@ import 'mobile/pages/home_page.dart';
 import 'mobile/pages/server_page.dart';
 import 'mobile/widgets/deploy_dialog.dart';
 import 'models/platform_model.dart';
+import 'models/peer_model.dart';
 
 /// Basic window and launch properties.
 int? kWindowId;
@@ -554,6 +555,11 @@ Widget _keepScaleBuilder(BuildContext context, Widget? child) {
 }
 
 _registerEventHandler() {
+  if (!isDesktop || desktopType == DesktopType.main) {
+    platformFFI.registerEventHandler('peer_route', 'peer_route', (evt) async {
+      updatePeerRoute(evt);
+    });
+  }
   if (isDesktop && desktopType != DesktopType.main) {
     platformFFI.registerEventHandler('theme', 'theme', (evt) async {
       String? dark = evt['dark'];

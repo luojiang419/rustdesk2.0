@@ -5,6 +5,28 @@ import 'platform_model.dart';
 // ignore: depend_on_referenced_packages
 import 'package:collection/collection.dart';
 
+enum PeerRoute { lan, direct, relay }
+
+final _activeRoutes = <String, Map<String, PeerRoute>>{}.obs;
+
+PeerRoute? activePeerRoute(String peerId) => _activeRoutes[peerId]?.values.last;
+
+void updatePeerRoute(Map<String, dynamic> event) {
+  final id = event['id'] as String;
+  final connection = event['connection'] as String;
+  final routes = Map<String, PeerRoute>.of(_activeRoutes[id] ?? {});
+  if (event['route'] == '') {
+    routes.remove(connection);
+  } else {
+    routes[connection] = PeerRoute.values.byName(event['route'] as String);
+  }
+  if (routes.isEmpty) {
+    _activeRoutes.remove(id);
+  } else {
+    _activeRoutes[id] = routes;
+  }
+}
+
 class Peer {
   final String id;
   String hash; // personal ab hash password

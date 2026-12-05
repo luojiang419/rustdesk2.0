@@ -69,10 +69,11 @@ mod tests {
             lc.id = "123456789".into();
             lc.lan_endpoint = Some(endpoint);
         }
-        let ((mut stream, direct, _, _, _), _) =
+        let ((mut stream, direct, _, _, transport), _) =
             client::Client::start("123456789", "", "", ConnType::DEFAULT_CONN, session.clone())
                 .await?;
         assert!(direct);
+        assert_eq!(transport, client::Client::LAN_TCP);
         let (socket, _) = listener.accept().await?;
         let mut remote = Stream::Tcp(FramedStream::from(socket, endpoint));
         let hash = Hash {

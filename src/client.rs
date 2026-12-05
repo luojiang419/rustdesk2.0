@@ -357,6 +357,7 @@ fn request_allows_tcp_punch(enabled: bool, force_relay: bool, webrtc_sdp_offer: 
 
 impl Client {
     const CLIENT_CLIPBOARD_NAME: &'static str = "client-clipboard";
+    pub(crate) const LAN_TCP: &'static str = "TCP/LAN";
 
     /// Start a new connection.
     pub async fn start(
@@ -467,7 +468,11 @@ impl Client {
             // A firewall may silently drop the connection; keep the ID fallback responsive.
             match connect_tcp_local(addr, None, 3_000).await {
                 Ok(stream) => {
-                    return Ok(((stream, true, None, None, "TCP"), (0, String::new()), false));
+                    return Ok((
+                        (stream, true, None, None, Self::LAN_TCP),
+                        (0, String::new()),
+                        false,
+                    ));
                 }
                 Err(err) => log::debug!("LAN connection to {addr} failed, trying rendezvous: {err}"),
             }
