@@ -39,8 +39,14 @@ JDK 17、android-sdk（platform 36、build-tools 36.0.0、NDK 28.2.13676358；Gr
 
 ## 同类问题：Flutter 3.44 下插件编译报 `PluginRegistry.Registrar` 找不到
 
-Flutter 3.44 删除了 v1 embedding。项目为旧 Flutter 锁定的几个插件（file_picker 5.5.0、sqflite 2.2.0、flutter_plugin_android_lifecycle 2.0.17、git 版 uni_links）编 Android 时 `compileReleaseJavaWithJavac` 失败。处理方式见 `开发任务/24-无线副屏.md` 的“构建”一节：仅 Android 构建期间覆盖依赖并恢复锁文件。
+Flutter 3.44 删除了 v1 embedding。项目为旧 Flutter 锁定的几个插件（file_picker 5.5.0、sqflite 2.2.0、flutter_plugin_android_lifecycle 2.0.17、git 版 uni_links）编 Android 时 `compileReleaseJavaWithJavac` 失败。处理方式见 `开发任务/28-无线副屏.md` 的“构建”一节：仅 Android 构建期间覆盖依赖并恢复锁文件。
 
 ## 同类问题：Gradle `Java heap space`
 
 `:app:mergeReleaseNativeLibs` 里 Jetifier 转换 Flutter 引擎 jar 时，项目 `gradle.properties` 的 `-Xmx1024M` 不够。没有改项目文件，而是在 Mac mini 的 `~/.gradle/gradle.properties` 设 `org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g`（用户级配置优先于项目配置）。
+
+## 同类问题：切换 vcpkg 目录后链接仍查找旧路径
+
+增量构建报 `ld.lld: error: unable to find library -lndk_compat`。Android 依赖已安装在独立目录，Cargo 仍沿用上次 build script 输出的共享目录链接路径。
+
+`build.rs` 声明 `VCPKG_ROOT` 和 `VCPKG_INSTALLED_ROOT` 变更时重跑 Android 链接配置。APK 脚本显式使用独立的安装目录，先设置 `ANDROID_NDK_HOME` 再引用它，并只编译 APK 所用的 Rust 库。已从未配置 NDK 环境变量的 shell 重建 arm64 APK。

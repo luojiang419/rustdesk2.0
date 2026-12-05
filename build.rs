@@ -73,6 +73,8 @@ fn install_android_deps() {
         target_arch = "arm".to_owned();
     }
     let target = format!("{}-android", target_arch);
+    println!("cargo:rerun-if-env-changed=VCPKG_ROOT");
+    println!("cargo:rerun-if-env-changed=VCPKG_INSTALLED_ROOT");
     let vcpkg_root = std::env::var("VCPKG_ROOT").unwrap();
     let mut path: std::path::PathBuf = vcpkg_root.into();
     if let Ok(vcpkg_root) = std::env::var("VCPKG_INSTALLED_ROOT") {

@@ -11,9 +11,11 @@ export PATH="$HOME/.cargo/bin:$FLUTTER_BIN:$T/python/bin:$T/bin:$T/jdk-17/Conten
 # removes packages of other triplets (it dropped ffmpeg:x64-osx and broke the macOS build).
 VCPKG_TOOL="$T/vcpkg/vcpkg"
 export VCPKG_ROOT="$T/vcpkg-android"
+export VCPKG_INSTALLED_ROOT="$VCPKG_ROOT/installed"
 export JAVA_HOME="$T/jdk-17/Contents/Home"
 export ANDROID_HOME="$T/android-sdk" ANDROID_SDK_ROOT="$T/android-sdk"
-export ANDROID_NDK_HOME="$T/android-sdk/ndk/28.2.13676358" ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+export ANDROID_NDK_HOME="$T/android-sdk/ndk/28.2.13676358"
+export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
 for need in "$JAVA_HOME/bin/java" "$ANDROID_NDK_HOME/source.properties" "$VCPKG_TOOL" "$FLUTTER_BIN/flutter"; do
   [ -e "$need" ] || { echo "Missing $need; install the Android toolchain into .tools/ first." >&2; exit 1; }
 done
@@ -30,7 +32,7 @@ export LIBCLANG_PATH="$NDK_LLVM/lib"
 export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$NDK_LLVM/sysroot"
 # The macOS build may export SODIUM_LIB_DIR for an x86_64 libsodium; Android builds its own.
 unset SODIUM_LIB_DIR
-cargo ndk --platform 21 --target aarch64-linux-android build --locked --release --features flutter,hwcodec
+cargo ndk --platform 21 --target aarch64-linux-android build --locked --release --features flutter,hwcodec --lib
 JNI=flutter/android/app/src/main/jniLibs/arm64-v8a
 mkdir -p "$JNI"
 cp target/aarch64-linux-android/release/liblibrustdesk.so "$JNI/librustdesk.so"
