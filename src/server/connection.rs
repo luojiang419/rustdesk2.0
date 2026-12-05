@@ -2667,6 +2667,11 @@ impl Connection {
             return Some(false);
         }
         self.wireless_display = Some(name);
+        #[cfg(target_os = "macos")]
+        if self.keyboard && !crate::platform::macos::is_process_trusted(false) {
+            self.keyboard = false;
+            self.send_permission(Permission::Keyboard, false).await;
+        }
         if !self.send_logon_response_and_keep_alive().await {
             return Some(false);
         }
@@ -4818,21 +4823,23 @@ impl Connection {
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn change_resolution(&mut self, d: Option<usize>, r: &Resolution) {
+        if let Some(name) = self.wireless_display.as_deref() {
+            if d.is_none_or(|idx| idx == self.display_idx) {
+                if let Some(Err(err)) = crate::wireless_display::server::resize_if_ours(
+                    name,
+                    r.width as _,
+                    r.height as _,
+                ) {
+                    log::error!("Failed to resize wireless display: {}", err);
+                }
+            }
+            return;
+        }
         if self.keyboard {
             if let Ok(displays) = display_service::try_get_displays() {
                 let display_idx = d.unwrap_or(self.display_idx);
                 if let Some(display) = displays.get(display_idx) {
                     let name = display.name();
-                    if let Some(res) = crate::wireless_display::server::resize_if_ours(
-                        &name,
-                        r.width as _,
-                        r.height as _,
-                    ) {
-                        if let Err(e) = res {
-                            log::error!("Failed to resize wireless display: {}", e);
-                        }
-                        return;
-                    }
                     #[cfg(windows)]
                     if let Some(_ok) =
                         virtual_display_manager::rustdesk_idd::change_resolution_if_is_virtual_display(

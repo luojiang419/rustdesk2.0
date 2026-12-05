@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 /// Lets phones on the LAN (or anywhere, through the ID server) become an extra monitor.
 /// State lives in Rust (`src/wireless_display.rs`); this page polls it once a second.
@@ -81,6 +82,17 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _header(theme),
+            const SizedBox(height: 12),
+            if (!bind.mainIsCanScreenRecording(prompt: false))
+              OutlinedButton(
+                onPressed: () {
+                  bind.mainIsCanScreenRecording(prompt: true);
+                  launchUrl(Uri.parse(
+                      'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'));
+                },
+                child: const Text('允许 Mac 屏幕录制'),
+              ),
+            const Text('可用 Mac 键鼠操作扩展屏。手机触控和键盘操作需要 Mac 的辅助功能权限。'),
             const SizedBox(height: 20),
             if (_error != null) _errorBanner(theme),
             if (_enabled)

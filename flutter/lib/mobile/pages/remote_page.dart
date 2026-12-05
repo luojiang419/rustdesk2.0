@@ -543,7 +543,13 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
           borderRadius: BorderRadius.circular(20),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          button(Icons.keyboard, '键盘', openKeyboard),
+          if (gFFI.ffiModel.keyboard)
+            button(Icons.keyboard, '键盘', openKeyboard)
+          else
+            const Padding(
+              padding: EdgeInsets.only(left: 12),
+              child: Text('仅显示', style: TextStyle(color: Colors.white70)),
+            ),
           button(Icons.close, '断开副屏', () => clientClose(sessionId, gFFI)),
         ]),
       ),
@@ -830,7 +836,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             paints.add(CursorPaint(widget.id));
           }
           if (widget.wirelessDisplay) {
-            paints.add(_wirelessDisplayControls());
+            paints.add(ListenableBuilder(
+              listenable: gFFI.ffiModel,
+              builder: (_, __) => _wirelessDisplayControls(),
+            ));
             return paints;
           }
           if (gFFI.ffiModel.touchMode) {
