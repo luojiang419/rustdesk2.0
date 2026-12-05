@@ -349,22 +349,10 @@ static UDP_UAT_ERR_LOG: LogThrottle = LogThrottle::new(ICE_LOG_INTERVAL);
 static UNEXPECTED_ICE_LOG: LogThrottle = LogThrottle::new(ICE_LOG_INTERVAL);
 static PENDING_ICE_FULL_LOG: LogThrottle = LogThrottle::new(ICE_LOG_INTERVAL);
 
-fn request_allows_tcp_punch(webrtc_sdp_offer: &str) -> bool {
+fn request_allows_tcp_punch(enabled: bool, force_relay: bool, webrtc_sdp_offer: &str) -> bool {
     // WebRTC trickle ICE retains the rendezvous socket as its signaling bridge. Only a request
     // without an offer may close that socket and reuse its local address for TCP punching.
-    webrtc_sdp_offer.is_empty()
-}
-
-/// TCP punch is a user option like the other direct transports, but it is also the backstop:
-/// with every direct transport switched off there would be nothing left to punch with, so it
-/// runs regardless. Only the switches decide that — a transport that is enabled but fails to
-/// materialize (no public v6 address, offerer setup error) leaves this alone, because the
-/// relay fallback already covers a round that ends up with no usable direct transport.
-fn tcp_punch_allowed() -> bool {
-    crate::get_tcp_punch_enabled()
-        || !(crate::get_udp_punch_enabled()
-            || crate::get_ipv6_punch_enabled()
-            || crate::get_webrtc_enabled())
+    enabled && !force_relay && webrtc_sdp_offer.is_empty()
 }
 
 impl Client {
@@ -513,10 +501,10 @@ impl Client {
         }
 
         let (stop_udp_tx, stop_udp_rx) = oneshot::channel::<()>();
-        let udp =
-        // no need to care about multiple rendezvous servers case, since it is acutally not used any more.
-        // Shared state for UDP NAT test result
-        if crate::get_udp_punch_enabled() && !interface.is_force_relay() {
+        let udp = if crate::get_udp_punch_enabled()
+            && !crate::is_udp_disabled()
+            && !interface.is_force_relay()
+        {
             if let Ok((socket, addr)) = new_direct_udp_for_unverified(&rendezvous_server).await {
                 let udp_port = Arc::new(Mutex::new(0));
                 let up_cloned = udp_port.clone();
@@ -576,7 +564,7 @@ impl Client {
         // relay.
         if interface.is_force_relay()
             || (udp.0.is_none() && !has_webrtc_offerer)
-            || !tcp_punch_allowed()
+            || !crate::get_tcp_punch_enabled()
         {
             return fut.await;
         }
@@ -952,7 +940,11 @@ impl Client {
             .and_then(|g| g.stream())
             .map(|stream| stream.local_endpoint().to_owned())
             .unwrap_or_default();
-        let allow_tcp_punch = tcp_punch_allowed() && request_allows_tcp_punch(&webrtc_sdp_offer);
+        let allow_tcp_punch = request_allows_tcp_punch(
+            crate::get_tcp_punch_enabled(),
+            interface.is_force_relay(),
+            &webrtc_sdp_offer,
+        );
         // Every direct transport this round carries, not one of them: a round can carry several
         // at once (a NAT port and an offer and a v6 address), and since the TCP punch became a
         // switch it can carry none — a single name had to misreport both. `relay` is not a punch,
@@ -983,7 +975,7 @@ impl Client {
             conn_type: conn_type.into(),
             version: crate::VERSION.to_owned(),
             udp_port: udp_nat_port as _,
-            force_relay: interface.is_force_relay(),
+            force_relay: interface.is_force_relay() || transports.is_empty(),
             socket_addr_v6: ipv6.1.unwrap_or_default(),
             switch_code,
             // The offer's envelope itself declares its ICE policy (`ice_policy: "all"` under
@@ -5625,7 +5617,7 @@ async fn udp_nat_connect(
 
 #[cfg(test)]
 mod webrtc_race_tests {
-    use super::race_transports_prefer_webrtc;
+    use super::{race_transports_prefer_webrtc, request_allows_tcp_punch};
     use hbb_common::{
         anyhow::anyhow,
         futures::future::{BoxFuture, FutureExt},
@@ -5651,6 +5643,14 @@ mod webrtc_race_tests {
     }
 
     const NOT_P2P: fn(&&'static str) -> bool = |_| false;
+
+    #[test]
+    fn tcp_punch_respects_switch_relay_and_signaling_socket() {
+        assert!(request_allows_tcp_punch(true, false, ""));
+        assert!(!request_allows_tcp_punch(false, false, ""));
+        assert!(!request_allows_tcp_punch(true, true, ""));
+        assert!(!request_allows_tcp_punch(true, false, "offer"));
+    }
 
     // A direct result must win even when it lands first — the LAN ordering, where ICE beats the
     // relay's TCP connect. Parking it as if it were a relay commits the relay on arrival.

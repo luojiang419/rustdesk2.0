@@ -214,7 +214,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     final name = _deviceName.isEmpty ? _username : _deviceName;
     return ListTile(
       contentPadding: const EdgeInsets.fromLTRB(14, 6, 6, 4),
-      title: Text(translate('Your Desktop'),
+      title: Text(translate('Device name'),
           style: Theme.of(context).textTheme.bodySmall),
       subtitle: Text(name,
           maxLines: 1,

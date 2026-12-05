@@ -1375,16 +1375,20 @@ pub fn get_webrtc_enabled() -> bool {
 }
 
 pub fn get_local_option(key: &str) -> String {
-    let v = LocalConfig::get_option(key);
-    if key == keys::OPTION_ENABLE_UDP_PUNCH
-        || key == keys::OPTION_ENABLE_IPV6_PUNCH
-        || key == keys::OPTION_ENABLE_WEBRTC
+    resolve_local_option(key, LocalConfig::get_option(key), || {
+        is_public(&Config::get_rendezvous_server())
+    })
+}
+
+fn resolve_local_option(key: &str, v: String, public_server: impl FnOnce() -> bool) -> String {
+    if v.is_empty()
+        && matches!(
+            key,
+            keys::OPTION_ENABLE_IPV6_PUNCH | keys::OPTION_ENABLE_WEBRTC
+        )
+        && !public_server()
     {
-        if v.is_empty() {
-            if !is_public(&Config::get_rendezvous_server()) {
-                return "N".to_owned();
-            }
-        }
+        return "N".to_owned();
     }
     if key == "lang" && (v == "pt" || v == "br") {
         return "pt-br".to_owned();
@@ -3130,6 +3134,23 @@ mod tests {
         self,
         time::{interval, interval_at, sleep, Duration, Instant, Interval},
     };
+
+    #[test]
+    fn punch_defaults_and_saved_preferences_on_public_and_private_servers() {
+        for public in [false, true] {
+            for (key, default) in [
+                (keys::OPTION_ENABLE_TCP_PUNCH, true),
+                (keys::OPTION_ENABLE_UDP_PUNCH, true),
+                (keys::OPTION_ENABLE_IPV6_PUNCH, public),
+                (keys::OPTION_ENABLE_WEBRTC, public),
+            ] {
+                for (stored, enabled) in [("", default), ("Y", true), ("N", false)] {
+                    let value = resolve_local_option(key, stored.to_owned(), || public);
+                    assert_eq!(config::option2bool(key, &value), enabled, "{key}: {stored}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn relay_uuid_rejects_control_bytes_but_not_other_id_formats() {
