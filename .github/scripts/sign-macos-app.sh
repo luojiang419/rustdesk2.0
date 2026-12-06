@@ -7,7 +7,12 @@ identity=$2
 entitlements=$3
 
 sign_args=(--force --sign "$identity")
-if [[ "$identity" != "-" ]]; then
+if [[ -n "${MACOS_CODESIGN_KEYCHAIN:-}" ]]; then
+  sign_args+=(--keychain "$MACOS_CODESIGN_KEYCHAIN")
+fi
+# Local development identities (self-signed, no Team ID) set MACOS_CODESIGN_RUNTIME=0:
+# Hardened Runtime library validation would refuse the bundled frameworks otherwise.
+if [[ "$identity" != "-" && "${MACOS_CODESIGN_RUNTIME:-1}" != "0" ]]; then
   sign_args+=(--options runtime --timestamp)
 else
   sign_args+=(--options 0)

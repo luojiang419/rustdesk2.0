@@ -47,8 +47,19 @@ with path.open("wb") as stream:
     plistlib.dump(info, stream)
 PY
 
+# macOS ties Accessibility and Screen Recording grants to the signature. An ad-hoc
+# signature changes with every build and silently voids them, so prefer the stable
+# local identity in .tools/codesign (see 避坑指南/macOS开发签名与HardenedRuntime.md).
+codesign_identity=${MACOS_CODESIGN_IDENTITY:-}
+local_signing="$repo_root/.tools/codesign"
+if [[ -z "$codesign_identity" && -f "$local_signing/identity" ]]; then
+  codesign_identity=$(<"$local_signing/identity")
+  export MACOS_CODESIGN_KEYCHAIN="$HOME/Library/Keychains/rustdesk2-codesign.keychain-db"
+  export MACOS_CODESIGN_RUNTIME=0
+  security unlock-keychain -p "$(<"$local_signing/keychain-password")" "$MACOS_CODESIGN_KEYCHAIN"
+fi
 bash .github/scripts/sign-macos-app.sh \
-  "$app" "${MACOS_CODESIGN_IDENTITY:--}" \
+  "$app" "${codesign_identity:--}" \
   flutter/macos/Runner/Release.entitlements
 
 mkdir -p "$dist"
