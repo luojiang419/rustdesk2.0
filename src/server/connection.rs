@@ -196,13 +196,21 @@ lazy_static::lazy_static! {
 }
 
 #[cfg(feature = "flutter")]
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(target_os = "ios"))]
 const SWITCH_SIDES_UUID_TTL: Duration = Duration::from_secs(10);
+
+// Switching sides is also how a phone casts its screen (Android hosts the server in-process).
+// The flag marks a cast from this computer: the peer that connects back gets a new virtual
+// monitor instead of the existing desktop.
+#[cfg(feature = "flutter")]
+#[cfg(not(target_os = "ios"))]
+lazy_static::lazy_static! {
+    static ref SWITCH_SIDES_UUID: Arc::<Mutex<HashMap<String, (Instant, uuid::Uuid, bool)>>> = Default::default();
+}
 
 #[cfg(feature = "flutter")]
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 lazy_static::lazy_static! {
-    static ref SWITCH_SIDES_UUID: Arc::<Mutex<HashMap<String, (Instant, uuid::Uuid)>>> = Default::default();
     static ref PENDING_SWITCH_SIDES_UUID: Arc::<Mutex<HashMap<String, (Instant, uuid::Uuid, bool)>>> = Default::default();
 }
 
@@ -2633,24 +2641,36 @@ impl Connection {
         self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::TemporaryPassword);
         // The token came from this computer's own invitation; no second factor on top of it.
         self.require_2fa = None;
-        // The phone requests its exact size after receiving the first frame.
-        let (width, height) = (2400, 1080);
+        if let Err(err) = self.start_wireless_display().await {
+            self.send_login_error(err).await;
+            return Some(false);
+        }
+        if !self.send_logon_response_and_keep_alive().await {
+            return Some(false);
+        }
+        self.try_start_cm(my_id.to_owned(), my_name.to_owned(), self.authorized);
+        Some(true)
+    }
+
+    /// Creates this session's virtual monitor and makes it the session's display.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    async fn start_wireless_display(&mut self) -> Result<(), String> {
+        use crate::wireless_display::server as wd;
+        // Phones ask for their exact size after the first frame. A computer that a cast lands
+        // on gets a plain 1080p monitor, which it can resize from its own toolbar.
+        let cast = self.from_switch;
+        let (width, height) = if cast { (1920, 1080) } else { (2400, 1080) };
         let conn_id = self.inner.id();
-        let display = match hbb_common::tokio::task::spawn_blocking(move || {
-            wd::plug_in(conn_id, width, height)
+        let display = hbb_common::tokio::task::spawn_blocking(move || {
+            wd::plug_in(conn_id, width, height, !cast)
         })
         .await
         .map_err(hbb_common::anyhow::Error::from)
         .and_then(|result| result)
-        {
-            Ok(display) => display,
-            Err(err) => {
-                log::error!("wireless display: {}", err);
-                self.send_login_error(format!("Failed to create the wireless display: {}", err))
-                    .await;
-                return Some(false);
-            }
-        };
+        .map_err(|err| {
+            log::error!("wireless display: {}", err);
+            format!("Failed to create the wireless display: {}", err)
+        })?;
         // The display can be enumerated before its initial mode is ready.
         let ready = hbb_common::timeout(5000, async {
             loop {
@@ -2672,8 +2692,7 @@ impl Connection {
         })
         .await;
         if ready.is_err() {
-            self.send_login_error("Wireless display did not become ready").await;
-            return Some(false);
+            return Err("Wireless display did not become ready".to_owned());
         }
         self.wireless_display = Some(display);
         #[cfg(target_os = "macos")]
@@ -2681,11 +2700,7 @@ impl Connection {
             self.keyboard = false;
             self.send_permission(Permission::Keyboard, false).await;
         }
-        if !self.send_logon_response_and_keep_alive().await {
-            return Some(false);
-        }
-        self.try_start_cm(my_id.to_owned(), my_name.to_owned(), self.authorized);
-        Some(true)
+        Ok(())
     }
 
     fn is_recent_session(&mut self, tfa: bool) -> bool {
@@ -3141,7 +3156,7 @@ impl Connection {
             }
         } else if let Some(message::Union::SwitchSidesResponse(_s)) = msg.union {
             #[cfg(feature = "flutter")]
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(target_os = "ios"))]
             if let Some(lr) = _s.lr.clone().take() {
                 SWITCH_SIDES_UUID
                     .lock()
@@ -3149,7 +3164,7 @@ impl Connection {
                     .retain(|_, v| v.0.elapsed() < SWITCH_SIDES_UUID_TTL);
                 let uuid_old = SWITCH_SIDES_UUID.lock().unwrap().remove(&lr.my_id);
                 if let Ok(uuid) = uuid::Uuid::from_slice(_s.uuid.to_vec().as_ref()) {
-                    if let Some((_instant, uuid_old)) = uuid_old {
+                    if let Some((_instant, uuid_old, cast)) = uuid_old {
                         if uuid == uuid_old {
                             if lr.union.is_some() {
                                 log::warn!(
@@ -3168,6 +3183,15 @@ impl Connection {
                             self.from_switch = true;
                             self.trusted_device = None;
                             self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::SwitchSides);
+                            #[cfg(not(target_os = "android"))]
+                            if cast {
+                                if let Err(err) = self.start_wireless_display().await {
+                                    self.send_login_error(err).await;
+                                    return false;
+                                }
+                            }
+                            #[cfg(target_os = "android")]
+                            let _ = cast;
                             if !self.send_logon_response_and_keep_alive().await {
                                 return false;
                             }
@@ -6444,12 +6468,12 @@ impl Connection {
 }
 
 #[cfg(feature = "flutter")]
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub fn insert_switch_sides_uuid(id: String, uuid: uuid::Uuid) {
+#[cfg(not(target_os = "ios"))]
+pub fn insert_switch_sides_uuid(id: String, uuid: uuid::Uuid, cast: bool) {
     SWITCH_SIDES_UUID
         .lock()
         .unwrap()
-        .insert(id, (tokio::time::Instant::now(), uuid));
+        .insert(id, (tokio::time::Instant::now(), uuid, cast));
 }
 
 #[cfg(feature = "flutter")]

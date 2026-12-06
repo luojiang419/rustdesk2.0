@@ -411,6 +411,15 @@ class FfiModel with ChangeNotifier {
         final peer_id = evt['peer_id'].toString();
         await bind.sessionSwitchSides(sessionId: sessionId);
         closeConnection(id: peer_id);
+      } else if (name == 'wireless_cast') {
+        // Opened from a device card's cast button: ask the peer to connect back and
+        // show this device's screen, then leave; the peer ends this session anyway.
+        final peerId = evt['peer_id'].toString();
+        await bind.sessionSetCommon(
+            sessionId: sessionId, key: 'wireless-cast', value: '');
+        showToast(translate('正在投屏到对方设备'));
+        Timer(const Duration(seconds: 2),
+            () => closeConnection(id: peerId, sessionId: sessionId));
       } else if (name == 'portable_service_running') {
         _handlePortableServiceRunning(peerId, evt);
       } else if (name == 'on_url_scheme_received') {

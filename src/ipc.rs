@@ -410,6 +410,11 @@ pub enum Data {
     #[cfg(feature = "flutter")]
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     SwitchSidesRequest(String),
+    /// Like `SwitchSidesRequest`, but the peer connecting back gets a new virtual monitor
+    /// (casting this computer's screen to it). Answered with `SwitchSidesRequest(uuid)`.
+    #[cfg(feature = "flutter")]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    SwitchSidesCastRequest(String),
     #[cfg(feature = "flutter")]
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     SwitchSidesUuid(String, String, SwitchSidesUuidAction, Option<bool>),
@@ -1228,7 +1233,19 @@ async fn handle(data: Data, stream: &mut Connection) {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         Data::SwitchSidesRequest(id) => {
             let uuid = uuid::Uuid::new_v4();
-            crate::server::insert_switch_sides_uuid(id, uuid.clone());
+            crate::server::insert_switch_sides_uuid(id, uuid.clone(), false);
+            crate::hbbs_http::sync::register_switch_grant(uuid.to_string());
+            allow_err!(
+                stream
+                    .send(&Data::SwitchSidesRequest(uuid.to_string()))
+                    .await
+            );
+        }
+        #[cfg(feature = "flutter")]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        Data::SwitchSidesCastRequest(id) => {
+            let uuid = uuid::Uuid::new_v4();
+            crate::server::insert_switch_sides_uuid(id, uuid.clone(), true);
             crate::hbbs_http::sync::register_switch_grant(uuid.to_string());
             allow_err!(
                 stream

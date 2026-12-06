@@ -640,7 +640,38 @@ pub fn take_lan_target(peer_id: &str) -> Option<LanTarget> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Server process (desktop): code check, LAN listener, virtual monitors
+// Casting this device's screen to a peer (device card "cast" button)
+// ---------------------------------------------------------------------------------------------
+
+const CAST_PENDING_TTL: Duration = Duration::from_secs(120);
+
+lazy_static::lazy_static! {
+    static ref CAST_PENDING: Mutex<HashMap<String, Instant>> = Default::default();
+}
+
+/// The bare device ID: connection targets may carry `@server` or `/r` (forced relay).
+fn cast_key(peer_id: &str) -> &str {
+    peer_id.split(['@', '/']).next().unwrap_or(peer_id)
+}
+
+/// Marks the next session to `peer_id` as a cast: once it is logged in, the session asks the
+/// peer to connect back and show this device's screen (see `Session::cast_to_peer`).
+pub fn set_cast_pending(peer_id: &str) {
+    let mut pending = CAST_PENDING.lock().unwrap();
+    pending.retain(|_, at| at.elapsed() < CAST_PENDING_TTL);
+    pending.insert(cast_key(peer_id).to_owned(), Instant::now());
+}
+
+pub fn take_cast_pending(peer_id: &str) -> bool {
+    CAST_PENDING
+        .lock()
+        .unwrap()
+        .remove(cast_key(peer_id))
+        .is_some_and(|at| at.elapsed() < CAST_PENDING_TTL)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Server process (desktop): token check, LAN listener, virtual monitors
 // ---------------------------------------------------------------------------------------------
 
 pub struct DisplayGuard {
@@ -785,14 +816,20 @@ pub mod server {
         width.min(height) >= 900
     }
 
-    /// Creates the virtual monitor for a connection; returns its display name.
+    /// Creates the virtual monitor for a connection. `allow_hidpi` lets large phone screens
+    /// use a HiDPI mode; a cast to another computer keeps 1:1 pixels.
     #[cfg(target_os = "macos")]
-    pub fn plug_in(conn_id: i32, width: u32, height: u32) -> ResultType<DisplayGuard> {
+    pub fn plug_in(
+        conn_id: i32,
+        width: u32,
+        height: u32,
+        allow_hidpi: bool,
+    ) -> ResultType<DisplayGuard> {
         let serial = 0x5744_0000 | (conn_id as u32 & 0xffff);
         let display_id = crate::platform::macos::create_virtual_display(
             width,
             height,
-            hidpi_for(width, height),
+            allow_hidpi && hidpi_for(width, height),
             serial,
             &format!("{} Wireless Display", crate::get_app_name()),
         )?;
@@ -810,14 +847,24 @@ pub mod server {
     }
 
     #[cfg(windows)]
-    pub fn plug_in(conn_id: i32, _width: u32, _height: u32) -> ResultType<DisplayGuard> {
+    pub fn plug_in(
+        conn_id: i32,
+        _width: u32,
+        _height: u32,
+        _allow_hidpi: bool,
+    ) -> ResultType<DisplayGuard> {
         let name = crate::virtual_display_manager::amyuni_idd::plug_in_wireless_monitor()?;
         log::info!("wireless display: created display {} for conn {}", name, conn_id);
         Ok(DisplayGuard { name })
     }
 
     #[cfg(not(any(target_os = "macos", windows)))]
-    pub fn plug_in(_conn_id: i32, _width: u32, _height: u32) -> ResultType<DisplayGuard> {
+    pub fn plug_in(
+        _conn_id: i32,
+        _width: u32,
+        _height: u32,
+        _allow_hidpi: bool,
+    ) -> ResultType<DisplayGuard> {
         hbb_common::bail!("Wireless display is not supported on this platform yet")
     }
 
@@ -912,6 +959,10 @@ pub fn ffi(command: &str) -> String {
         }
         "receiver-poll" => Ok(receiver::poll()),
         "receiver-request" => receiver::request_connect(arg).map(|_| String::new()),
+        "cast-pending" => {
+            set_cast_pending(arg);
+            Ok(String::new())
+        }
         _ => Err(hbb_common::anyhow::anyhow!("unknown command {}", command)),
     };
     match result {
@@ -1009,6 +1060,16 @@ mod tests {
         }
         assert_eq!(parse_tokens(&many, now).len(), MAX_TOKENS);
         assert_eq!(parse_tokens(&many, now).last().unwrap().0, "t9");
+    }
+
+    #[test]
+    fn cast_pending_is_taken_once() {
+        set_cast_pending("wd-cast-1");
+        assert!(take_cast_pending("wd-cast-1"));
+        assert!(!take_cast_pending("wd-cast-1"));
+        assert!(!take_cast_pending("wd-cast-2"));
+        set_cast_pending("wd-cast-3/r");
+        assert!(take_cast_pending("wd-cast-3@public"));
     }
 
     #[test]

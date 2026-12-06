@@ -1502,6 +1502,56 @@ impl<T: InvokeUiSession> Session<T> {
     #[cfg(any(target_os = "android", target_os = "ios", not(feature = "flutter")))]
     pub fn switch_sides(&self) {}
 
+    fn send_switch_sides_request(&self, uuid: &Uuid) {
+        let mut misc = Misc::new();
+        misc.set_switch_sides_request(SwitchSidesRequest {
+            uuid: Bytes::from(uuid.as_bytes().to_vec()),
+            ..Default::default()
+        });
+        let mut msg_out = Message::new();
+        msg_out.set_misc(misc);
+        self.send(Data::Message(msg_out));
+    }
+
+    /// Shows this device's screen on the peer by having the peer connect back. A computer
+    /// casts a new virtual monitor; Android shares its screen, which must already be running.
+    #[cfg(feature = "flutter")]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[tokio::main(flavor = "current_thread")]
+    pub async fn cast_to_peer(&self) {
+        let mut conn = match crate::ipc::connect(1000, "").await {
+            Ok(conn) => conn,
+            Err(err) => {
+                log::error!("wireless cast: service not reachable: {}", err);
+                return;
+            }
+        };
+        if conn
+            .send(&crate::ipc::Data::SwitchSidesCastRequest(self.get_id()))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        if let Ok(Some(crate::ipc::Data::SwitchSidesRequest(uuid))) = conn.next_timeout(1000).await
+        {
+            if let Ok(uuid) = Uuid::from_str(&uuid) {
+                self.send_switch_sides_request(&uuid);
+            }
+        }
+    }
+
+    #[cfg(all(feature = "flutter", target_os = "android"))]
+    pub fn cast_to_peer(&self) {
+        // The server runs in this process on Android: register the uuid directly.
+        let uuid = Uuid::new_v4();
+        crate::server::insert_switch_sides_uuid(self.get_id(), uuid, false);
+        self.send_switch_sides_request(&uuid);
+    }
+
+    #[cfg(any(target_os = "ios", not(feature = "flutter")))]
+    pub fn cast_to_peer(&self) {}
+
     #[cfg(feature = "flutter")]
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     #[tokio::main(flavor = "current_thread")]
@@ -1744,6 +1794,8 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
     fn clipboard(&self, content: String);
     fn cancel_msgbox(&self, tag: &str);
     fn switch_back(&self, id: &str);
+    /// The session was opened to cast this device's screen to the peer.
+    fn wireless_cast(&self, _id: &str) {}
     fn portable_service_running(&self, running: bool);
     fn on_voice_call_started(&self);
     fn on_voice_call_closed(&self, reason: &str);
@@ -1858,6 +1910,13 @@ impl<T: InvokeUiSession> Interface for Session<T> {
         // Save recent peers, then push event to flutter. So flutter can refresh peer page.
         self.lc.write().unwrap().handle_peer_info(&pi);
         self.set_peer_info(&pi);
+        if !self.is_file_transfer()
+            && !self.is_port_forward()
+            && !self.is_terminal()
+            && crate::wireless_display::take_cast_pending(&self.get_id())
+        {
+            self.wireless_cast(&self.get_id());
+        }
         if self.is_file_transfer() {
             self.close_success();
         } else if !self.is_port_forward() && !self.is_terminal() {

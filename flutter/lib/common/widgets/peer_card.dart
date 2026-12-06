@@ -267,6 +267,7 @@ class _PeerCardState extends State<_PeerCard>
                     ],
                   ).marginOnly(top: 2),
                 ),
+                if (isPortrait && isAndroid && _canCast(peer)) _castButton(peer),
                 isPortrait
                     ? checkBoxOrActionMorePortrait(peer)
                     : checkBoxOrActionMoreLandscape(peer, isTile: true),
@@ -340,6 +341,22 @@ class _PeerCardState extends State<_PeerCard>
     return '$route · ${translate('Online')}';
   }
 
+  /// Casting needs an online computer on the other side: it connects back to show this
+  /// device's screen (Android mirrors its screen, a computer extends a virtual monitor).
+  bool _canCast(Peer peer) =>
+      !isWeb &&
+      !isIOS &&
+      peer.platform != kPeerPlatformAndroid &&
+      (peer.online || peer.activeRoute != null) &&
+      !gFFI.peerTabModel.multiSelectionMode;
+
+  Widget _castButton(Peer peer) => IconButton(
+        tooltip: '投屏到此设备',
+        icon: Icon(Icons.cast_rounded,
+            size: 21, color: Theme.of(context).hintColor),
+        onPressed: () => castToPeer(context, peer, widget.tab),
+      );
+
   Widget _deviceGridCard(Peer peer) {
     final theme = Theme.of(context);
     final online = peer.online || peer.activeRoute != null;
@@ -366,6 +383,10 @@ class _PeerCardState extends State<_PeerCard>
                     color: ink,
                     size: 21)),
           ),
+          if (_canCast(peer)) ...[
+            const SizedBox(width: 4),
+            _castButton(peer),
+          ],
           const Spacer(),
           if (!gFFI.peerTabModel.multiSelectionMode)
             ListenableBuilder(
@@ -1711,6 +1732,31 @@ class TagPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) {
     return true;
   }
+}
+
+/// Shows this device's screen on [peer]: connects to it, then asks it to connect back
+/// (see `wireless_cast` in model.dart). Android must be sharing its screen first.
+Future<void> castToPeer(
+    BuildContext context, Peer peer, PeerTabIndex tab) async {
+  if (isAndroid) {
+    final server = gFFI.serverModel;
+    if (!(server.isStart && server.mediaOk)) {
+      if (!server.isStart) await server.toggleService();
+      for (var i = 0; i < 60 && !(server.isStart && server.mediaOk); i++) {
+        await Future.delayed(const Duration(milliseconds: 500));
+      }
+      if (!(server.isStart && server.mediaOk)) {
+        showToast('需要先开启屏幕共享并允许录屏，才能投屏');
+        return;
+      }
+      // Let the new screen sharing service register with the ID server first.
+      await Future.delayed(const Duration(seconds: 2));
+    }
+  }
+  await bind.mainGetCommon(key: 'wireless-display:cast-pending:${peer.id}');
+  if (!context.mounted) return;
+  showToast('正在连接 ${peer.deviceName}，连接后对方会显示本机画面');
+  connectInPeerTab(context, peer, tab);
 }
 
 void connectInPeerTab(BuildContext context, Peer peer, PeerTabIndex tab,

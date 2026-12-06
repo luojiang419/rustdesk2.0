@@ -1080,6 +1080,10 @@ impl InvokeUiSession for FlutterHandler {
         self.push_event("switch_back", &[("peer_id", peer_id)], &[]);
     }
 
+    fn wireless_cast(&self, peer_id: &str) {
+        self.push_event("wireless_cast", &[("peer_id", peer_id)], &[]);
+    }
+
     fn portable_service_running(&self, running: bool) {
         self.push_event(
             "portable_service_running",
