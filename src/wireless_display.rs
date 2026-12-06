@@ -1,14 +1,18 @@
 //! Wireless display: use a phone or tablet as an extra monitor of this computer.
 //!
+//! LAN only, no code to type: discover, click, connect.
+//!
 //! Roles:
-//! - The computer ("desktop") shows a short one-time link code, announces itself on the LAN and
-//!   lists phones that are waiting to become a display. Its server process listens on
-//!   [`LISTEN_PORT`] for LAN connections that may only log in with the link code, and creates a
-//!   virtual monitor for every such session.
-//! - The phone ("receiver") announces itself, lists computers, receives invitations and then
-//!   connects to the computer as an ordinary client with the link code as password. On the LAN it
-//!   dials the computer's address directly; otherwise it falls back to the usual ID connection
-//!   (P2P first, relay last).
+//! - The computer ("desktop") announces itself on the LAN and lists phones waiting to become a
+//!   display. Clicking a phone, or a phone asking to connect, makes the computer issue a one-time
+//!   token and send it to that phone in an invitation. Its server process listens on
+//!   [`LISTEN_PORT`] for LAN connections, which may only log in with such a token, and creates a
+//!   virtual monitor for every session.
+//! - The phone ("receiver") announces itself, lists computers, and on an invitation connects
+//!   straight to the computer's LAN address with the token as password.
+//!
+//! Any phone on the LAN can connect while wireless display is enabled on the computer; that is
+//! the chosen trade-off for a LAN-only feature. Tokens only stop replays and off-LAN logins.
 //!
 //! Discovery packets are `MAGIC` followed by JSON and travel over UDP [`DISCOVERY_PORT`].
 // Phones compile only the receiver role; the computer-side helpers are unused there.
@@ -35,13 +39,16 @@ pub const DISCOVERY_PORT: u16 = (RENDEZVOUS_PORT + 4) as u16;
 pub const LISTEN_PORT: u16 = (RENDEZVOUS_PORT + 5) as u16;
 /// "Y" while this computer accepts wireless display sessions.
 pub const OPTION_ENABLED: &str = "wireless-display-enabled";
-/// `<code>|<unix expiry seconds>`; written by the UI, consumed by the server process.
-pub const OPTION_CODE: &str = "wireless-display-code";
+/// `<token>|<unix expiry>` entries joined by `;`. Written by the UI process when it invites a
+/// phone, consumed by the server process when that phone logs in.
+pub const OPTION_TOKENS: &str = "wireless-display-tokens";
+/// Link codes of earlier versions; cleared when the feature is toggled.
+const OPTION_LEGACY_CODE: &str = "wireless-display-code";
 const MAGIC: &[u8] = b"RDWD1";
-const CODE_TTL_SECS: u64 = 10 * 60;
+const TOKEN_TTL_SECS: u64 = 60;
+const MAX_TOKENS: usize = 4;
 const PROBE_INTERVAL: Duration = Duration::from_secs(2);
 const PEER_EXPIRY: Duration = Duration::from_secs(8);
-const MAX_LISTENER_FAILURES: u32 = 5;
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct DesktopInfo {
@@ -70,7 +77,10 @@ enum Packet {
     DesktopHere { desktop: DesktopInfo },
     PhoneProbe { phone: PhoneInfo },
     PhoneHere { phone: PhoneInfo },
-    Invite { desktop: DesktopInfo },
+    /// Phone asks a computer to invite it.
+    ConnectRequest { phone: PhoneInfo },
+    /// Computer tells a phone to connect now, with a one-time token as password.
+    Invite { desktop: DesktopInfo, token: String },
 }
 
 fn encode(packet: &Packet) -> Vec<u8> {
@@ -173,20 +183,64 @@ impl Drop for Worker {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Link code
+// One-time tokens
 // ---------------------------------------------------------------------------------------------
 
-fn parse_code(value: &str) -> Option<(String, u64)> {
-    let (code, expiry) = value.split_once('|')?;
-    let expiry = expiry.parse().ok()?;
-    if code.is_empty() {
-        return None;
-    }
-    Some((code.to_owned(), expiry))
+/// Unexpired `(token, expiry)` entries of [`OPTION_TOKENS`].
+fn parse_tokens(value: &str, now: u64) -> Vec<(String, u64)> {
+    value
+        .split(';')
+        .filter_map(|entry| {
+            let (token, expiry) = entry.split_once('|')?;
+            let expiry: u64 = expiry.parse().ok()?;
+            (!token.is_empty() && expiry > now).then(|| (token.to_owned(), expiry))
+        })
+        .collect()
 }
 
-fn new_code() -> String {
-    format!("{:06}", rand::thread_rng().gen_range(0..1_000_000u32))
+fn format_tokens(tokens: &[(String, u64)]) -> String {
+    tokens
+        .iter()
+        .map(|(token, expiry)| format!("{}|{}", token, expiry))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn new_token() -> String {
+    let mut rng = rand::thread_rng();
+    (0..24)
+        .map(|_| char::from_digit(rng.gen_range(0..16u32), 16).unwrap_or('0'))
+        .collect()
+}
+
+/// Keeps the unexpired tokens of `value` plus `token`, newest last, at most [`MAX_TOKENS`].
+fn add_token(value: &str, token: &str, now: u64) -> String {
+    let mut tokens = parse_tokens(value, now);
+    tokens.push((token.to_owned(), now + TOKEN_TTL_SECS));
+    let skip = tokens.len().saturating_sub(MAX_TOKENS);
+    format_tokens(&tokens[skip..])
+}
+
+/// Removes the first unexpired token accepted by `matches`; `None` when none matches.
+fn take_token(value: &str, now: u64, matches: impl Fn(&str) -> bool) -> Option<String> {
+    let mut tokens = parse_tokens(value, now);
+    let idx = tokens.iter().position(|(token, _)| matches(token))?;
+    tokens.remove(idx);
+    Some(format_tokens(&tokens))
+}
+
+/// Only LAN peers may use the wireless display listener.
+fn is_lan_peer(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_link_local() || v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return v4.is_private() || v4.is_link_local() || v4.is_loopback();
+            }
+            let first = v6.segments()[0];
+            v6.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -244,24 +298,24 @@ pub mod desktop {
         info
     }
 
-    /// Returns the current code and its remaining seconds, issuing a new one when needed.
-    pub fn ensure_code() -> (String, u64) {
-        let now = now_secs();
-        if let Some((code, expiry)) = parse_code(&get_option(OPTION_CODE)) {
-            if expiry > now + 5 {
-                return (code, expiry - now);
-            }
-        }
-        refresh_code()
+    /// Registers a fresh one-time token with the server process and returns it.
+    fn issue_token() -> String {
+        let token = new_token();
+        set_option(
+            OPTION_TOKENS.to_owned(),
+            add_token(&get_option(OPTION_TOKENS), &token, now_secs()),
+        );
+        token
     }
 
-    pub fn refresh_code() -> (String, u64) {
-        let code = new_code();
-        set_option(
-            OPTION_CODE.to_owned(),
-            format!("{}|{}", code, now_secs() + CODE_TTL_SECS),
-        );
-        (code, CODE_TTL_SECS)
+    fn send_invite(socket: &UdpSocket, addr: SocketAddr) -> ResultType<()> {
+        let packet = Packet::Invite {
+            desktop: current_info(),
+            token: issue_token(),
+        };
+        socket.send_to(&encode(&packet), addr)?;
+        log::info!("wireless display: invited {}", addr);
+        Ok(())
     }
 
     pub fn is_enabled() -> bool {
@@ -273,8 +327,9 @@ pub mod desktop {
             OPTION_ENABLED.to_owned(),
             if on { "Y".to_owned() } else { "".to_owned() },
         );
+        set_option(OPTION_LEGACY_CODE.to_owned(), "".to_owned());
         if !on {
-            set_option(OPTION_CODE.to_owned(), "".to_owned());
+            set_option(OPTION_TOKENS.to_owned(), "".to_owned());
             stop();
         }
     }
@@ -328,6 +383,14 @@ pub mod desktop {
                     remember_phone(phone, addr);
                 }
                 Some(Packet::PhoneHere { phone }) => remember_phone(phone, addr),
+                Some(Packet::ConnectRequest { phone }) => {
+                    remember_phone(phone, addr);
+                    if is_enabled() {
+                        if let Err(err) = send_invite(&socket, addr) {
+                            log::error!("wireless display: invite {} failed: {}", addr, err);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -350,8 +413,8 @@ pub mod desktop {
         );
     }
 
-    /// Asks a discovered phone to show the link code prompt for this computer.
-    pub fn invite(phone_key: &str) -> ResultType<()> {
+    /// Tells a discovered phone to connect now.
+    pub fn connect(phone_key: &str) -> ResultType<()> {
         let (socket, addr) = {
             let state = STATE.lock().unwrap();
             let Some(seen) = state.phones.get(phone_key) else {
@@ -362,21 +425,12 @@ pub mod desktop {
             };
             (socket, seen.addr)
         };
-        let packet = Packet::Invite {
-            desktop: current_info(),
-        };
-        socket.send_to(&encode(&packet), addr)?;
-        Ok(())
+        send_invite(&socket, addr)
     }
 
     /// JSON snapshot for the UI.
     pub fn poll() -> String {
         let enabled = is_enabled();
-        let (code, expires_in) = if enabled {
-            ensure_code()
-        } else {
-            (String::new(), 0)
-        };
         let info = current_info();
         let mut state = STATE.lock().unwrap();
         prune(&mut state.phones);
@@ -399,8 +453,6 @@ pub mod desktop {
             "enabled": enabled,
             "unavailable": super::desktop_unavailable(),
             "running": state.worker.is_some(),
-            "code": code,
-            "expires_in": expires_in,
             "id": info.id,
             "name": info.name,
             "addrs": info.addrs,
@@ -420,9 +472,10 @@ pub mod receiver {
     #[derive(Default)]
     struct State {
         worker: Option<Worker>,
+        socket: Option<Arc<UdpSocket>>,
         me: PhoneInfo,
         desktops: HashMap<String, Seen<DesktopInfo>>,
-        invite: Option<DesktopInfo>,
+        invite: Option<(DesktopInfo, String)>,
     }
 
     lazy_static::lazy_static! {
@@ -438,9 +491,10 @@ pub mod receiver {
         if state.worker.is_some() {
             return Ok(());
         }
-        let socket = bind_discovery_socket()?;
+        let socket = Arc::new(bind_discovery_socket()?);
         let stop = Arc::new(AtomicBool::new(false));
         state.worker = Some(Worker { stop: stop.clone() });
+        state.socket = Some(socket.clone());
         std::thread::spawn(move || run(socket, stop));
         log::info!("wireless display: receiver started");
         Ok(())
@@ -449,6 +503,7 @@ pub mod receiver {
     pub fn stop() {
         let mut state = STATE.lock().unwrap();
         state.worker = None;
+        state.socket = None;
         state.desktops.clear();
         state.invite = None;
     }
@@ -457,7 +512,7 @@ pub mod receiver {
         STATE.lock().unwrap().me.clone()
     }
 
-    fn run(socket: UdpSocket, stop: Arc<AtomicBool>) {
+    fn run(socket: Arc<UdpSocket>, stop: Arc<AtomicBool>) {
         let mut last_probe: Option<Instant> = None;
         let mut buf = [0u8; 4096];
         while !stop.load(Ordering::Relaxed) {
@@ -474,17 +529,19 @@ pub mod receiver {
                     if let Err(err) = socket.send_to(&encode(&reply), addr) {
                         log::debug!("wireless display: reply to {} failed: {}", addr, err);
                     }
-                    remember_desktop(desktop, addr, false);
+                    remember_desktop(desktop, addr, None);
                 }
-                Some(Packet::DesktopHere { desktop }) => remember_desktop(desktop, addr, false),
-                Some(Packet::Invite { desktop }) => remember_desktop(desktop, addr, true),
+                Some(Packet::DesktopHere { desktop }) => remember_desktop(desktop, addr, None),
+                Some(Packet::Invite { desktop, token }) => {
+                    remember_desktop(desktop, addr, Some(token))
+                }
                 _ => {}
             }
         }
         log::info!("wireless display: receiver stopped");
     }
 
-    fn remember_desktop(mut desktop: DesktopInfo, addr: SocketAddr, invited: bool) {
+    fn remember_desktop(mut desktop: DesktopInfo, addr: SocketAddr, token: Option<String>) {
         if desktop.id.is_empty() {
             return;
         }
@@ -493,8 +550,8 @@ pub mod receiver {
         desktop.addrs.retain(|a| a != &from);
         desktop.addrs.insert(0, from);
         let mut state = STATE.lock().unwrap();
-        if invited {
-            state.invite = Some(desktop.clone());
+        if let Some(token) = token.filter(|t| !t.is_empty()) {
+            state.invite = Some((desktop.clone(), token));
         }
         state.desktops.insert(
             desktop.id.clone(),
@@ -506,28 +563,39 @@ pub mod receiver {
         );
     }
 
-    /// JSON snapshot for the UI; a pending invitation is returned once.
+    /// JSON snapshot for the UI; a pending invitation is returned once, and the LAN
+    /// connection to its computer is prepared at the same time.
     pub fn poll() -> String {
         let mut state = STATE.lock().unwrap();
         prune(&mut state.desktops);
         let mut desktops: Vec<_> = state.desktops.values().map(|s| s.info.clone()).collect();
         desktops.sort_by(|a, b| a.name.cmp(&b.name));
+        let invite = state.invite.take().map(|(desktop, token)| {
+            set_lan_target(&desktop);
+            serde_json::json!({ "id": desktop.id, "name": desktop.name, "token": token })
+        });
         serde_json::json!({
             "running": state.worker.is_some(),
             "desktops": desktops,
-            "invite": state.invite.take(),
+            "invite": invite,
         })
         .to_string()
     }
 
-    /// Prepares the connection to `desktop_id`: if it was seen on the LAN, the client dials it
-    /// directly before trying the rendezvous server.
-    pub fn prepare_connect(desktop_id: &str) {
-        let state = STATE.lock().unwrap();
-        match state.desktops.get(desktop_id) {
-            Some(seen) => set_lan_target(&seen.info),
-            None => clear_lan_target(desktop_id),
-        }
+    /// Asks a discovered computer to invite this phone; the invitation arrives via [`poll`].
+    pub fn request_connect(desktop_id: &str) -> ResultType<()> {
+        let (socket, addr, me) = {
+            let state = STATE.lock().unwrap();
+            let Some(seen) = state.desktops.get(desktop_id) else {
+                hbb_common::bail!("The computer is no longer online");
+            };
+            let Some(socket) = state.socket.clone() else {
+                hbb_common::bail!("Wireless display is not started");
+            };
+            (socket, seen.addr, state.me.clone())
+        };
+        socket.send_to(&encode(&Packet::ConnectRequest { phone: me }), addr)?;
+        Ok(())
     }
 }
 
@@ -625,69 +693,30 @@ pub mod server {
     use crate::server::{ConnectionMeta, ServerPtr};
     use hbb_common::config::option2bool;
 
-    #[derive(Default)]
-    struct CodeState {
-        used: Vec<String>,
-        listener_failures: u32,
-    }
-
     lazy_static::lazy_static! {
-        static ref CODE: Mutex<CodeState> = Default::default();
+        // Serializes read-modify-write of the token list between concurrent logins.
+        static ref TOKENS: Mutex<()> = Default::default();
     }
 
     fn is_enabled() -> bool {
         Config::get_option(OPTION_ENABLED) == "Y" && super::desktop_unavailable().is_empty()
     }
 
-    fn active_code(state: &CodeState) -> Option<String> {
+    /// Consumes a one-time token if `matches` accepts one. One token admits one session.
+    pub fn take_token_if(matches: impl Fn(&str) -> bool) -> bool {
+        let _lock = TOKENS.lock().unwrap();
         if !is_enabled() {
-            return None;
+            return false;
         }
-        let (code, expiry) = parse_code(&Config::get_option(OPTION_CODE))?;
-        if expiry <= now_secs() || state.used.contains(&code) {
-            return None;
-        }
-        Some(code)
-    }
-
-    fn retire(state: &mut CodeState, code: String) {
-        state.used.push(code);
-        // Codes are random; a short history is enough to stop a stale UI from reviving one.
-        if state.used.len() > 16 {
-            state.used.remove(0);
-        }
-        state.listener_failures = 0;
-        Config::set_option(OPTION_CODE.to_owned(), "".to_owned());
-    }
-
-    /// Consumes the link code if `matches` accepts it. One code admits one session.
-    pub fn take_code_if(matches: impl Fn(&str) -> bool) -> bool {
-        let mut state = CODE.lock().unwrap();
-        let Some(code) = active_code(&state) else {
+        let Some(rest) = take_token(&Config::get_option(OPTION_TOKENS), now_secs(), matches) else {
             return false;
         };
-        if !matches(&code) {
-            return false;
-        }
-        retire(&mut state, code);
+        Config::set_option(OPTION_TOKENS.to_owned(), rest);
         true
     }
 
-    /// A wrong code on the wireless listener; the code is burned after a few attempts.
-    pub fn record_listener_failure() {
-        let mut state = CODE.lock().unwrap();
-        let Some(code) = active_code(&state) else {
-            return;
-        };
-        state.listener_failures += 1;
-        if state.listener_failures >= MAX_LISTENER_FAILURES {
-            log::warn!("wireless display: too many wrong link codes, code retired");
-            retire(&mut state, code);
-        }
-    }
-
-    /// Accepts LAN connections from phones while wireless display is enabled. Only link code
-    /// logins are allowed on them (see `ConnectionMeta::wireless_display`).
+    /// Accepts LAN connections from phones while wireless display is enabled. Only one-time
+    /// token logins are allowed on them (see `ConnectionMeta::wireless_display`).
     pub async fn listen(server: ServerPtr) {
         let mut listener: Option<hbb_common::tokio::net::TcpListener> = None;
         loop {
@@ -720,6 +749,10 @@ pub mod server {
             let Ok(Ok((stream, addr))) = hbb_common::timeout(1000, l.accept()).await else {
                 continue;
             };
+            if !is_lan_peer(addr.ip()) {
+                log::warn!("wireless display: refused non-LAN connection from {}", addr);
+                continue;
+            }
             stream.set_nodelay(true).ok();
             log::info!("wireless display: LAN connection from {}", addr);
             let local_addr = stream
@@ -871,22 +904,14 @@ pub fn ffi(command: &str) -> String {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         "desktop-poll" => Ok(desktop::poll()),
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        "desktop-refresh-code" => {
-            desktop::refresh_code();
-            Ok(desktop::poll())
-        }
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        "desktop-invite" => desktop::invite(arg).map(|_| String::new()),
+        "desktop-connect" => desktop::connect(arg).map(|_| String::new()),
         "receiver-start" => receiver::start(arg).map(|_| receiver::poll()),
         "receiver-stop" => {
             receiver::stop();
             Ok(String::new())
         }
         "receiver-poll" => Ok(receiver::poll()),
-        "receiver-prepare" => {
-            receiver::prepare_connect(arg);
-            Ok(String::new())
-        }
+        "receiver-request" => receiver::request_connect(arg).map(|_| String::new()),
         _ => Err(hbb_common::anyhow::anyhow!("unknown command {}", command)),
     };
     match result {
@@ -935,25 +960,65 @@ mod tests {
                 port: LISTEN_PORT,
                 pk: "AAAA".into(),
             },
+            token: new_token(),
         };
         let bytes = encode(&p);
         assert!(bytes.starts_with(MAGIC));
         assert_eq!(decode(&bytes), Some(p));
+        let request = Packet::ConnectRequest {
+            phone: PhoneInfo {
+                name: "Phone".into(),
+                width: 2400,
+                height: 1080,
+                ..Default::default()
+            },
+        };
+        assert_eq!(decode(&encode(&request)), Some(request));
         assert_eq!(decode(b"garbage"), None);
         assert_eq!(decode(b"RDWD1{not json"), None);
     }
 
     #[test]
-    fn code_format() {
-        for _ in 0..100 {
-            let c = new_code();
-            assert_eq!(c.len(), 6);
-            assert!(c.chars().all(|ch| ch.is_ascii_digit()));
+    fn tokens_are_random_one_time_and_expire() {
+        let a = new_token();
+        assert_eq!(a.len(), 24);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, new_token());
+
+        let now = 1_000;
+        let list = add_token("", "aaa", now);
+        let list = add_token(&list, "bbb", now);
+        assert_eq!(
+            parse_tokens(&list, now),
+            vec![("aaa".into(), now + TOKEN_TTL_SECS), ("bbb".into(), now + TOKEN_TTL_SECS)]
+        );
+        // A matching token is consumed once; others stay.
+        let rest = take_token(&list, now, |t| t == "aaa").unwrap();
+        assert_eq!(parse_tokens(&rest, now).len(), 1);
+        assert!(take_token(&rest, now, |t| t == "aaa").is_none());
+        // Expired tokens are ignored and dropped.
+        assert!(take_token(&list, now + TOKEN_TTL_SECS, |t| t == "bbb").is_none());
+        assert!(parse_tokens(&add_token(&list, "ccc", now + TOKEN_TTL_SECS), now + TOKEN_TTL_SECS)
+            .iter()
+            .all(|(t, _)| t == "ccc"));
+        // Garbage and empty entries are skipped; the list is capped.
+        assert!(parse_tokens("|99;x;y|z", 0).is_empty());
+        let mut many = String::new();
+        for i in 0..10 {
+            many = add_token(&many, &format!("t{}", i), now);
         }
-        assert_eq!(parse_code("012345|99"), Some(("012345".into(), 99)));
-        assert_eq!(parse_code("|99"), None);
-        assert_eq!(parse_code("012345"), None);
-        assert_eq!(parse_code("012345|x"), None);
+        assert_eq!(parse_tokens(&many, now).len(), MAX_TOKENS);
+        assert_eq!(parse_tokens(&many, now).last().unwrap().0, "t9");
+    }
+
+    #[test]
+    fn only_lan_peers_are_accepted() {
+        for ip in ["192.168.1.9", "10.0.0.2", "172.16.5.1", "169.254.1.1", "127.0.0.1", "fe80::1", "fd00::1", "::ffff:192.168.1.9"] {
+            assert!(is_lan_peer(ip.parse().unwrap()), "{}", ip);
+        }
+        for ip in ["8.8.8.8", "115.231.35.105", "2001:4860::8888", "::ffff:8.8.8.8"] {
+            assert!(!is_lan_peer(ip.parse().unwrap()), "{}", ip);
+        }
     }
 
     #[test]

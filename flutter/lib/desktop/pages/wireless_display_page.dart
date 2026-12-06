@@ -2,12 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-/// Lets phones on the LAN (or anywhere, through the ID server) become an extra monitor.
+/// Lets phones on the LAN become an extra monitor: discover, click, connect.
 /// State lives in Rust (`src/wireless_display.rs`); this page polls it once a second.
 class WirelessDisplayPage extends StatefulWidget {
   const WirelessDisplayPage({Key? key}) : super(key: key);
@@ -21,7 +20,7 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
   Timer? _timer;
   Map<String, dynamic> _state = {};
   String? _error;
-  final Set<String> _invited = {};
+  final Set<String> _connecting = {};
 
   bool get _enabled => _state['enabled'] == true;
   String get _unavailable => _state['unavailable'] as String? ?? '';
@@ -60,14 +59,14 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
     return res;
   }
 
-  Future<void> _invite(Map<String, dynamic> phone) async {
+  Future<void> _connect(Map<String, dynamic> phone) async {
     final key = phone['key'] as String;
-    final res = await _call('desktop-invite:$key');
+    final res = await _call('desktop-connect:$key');
     if (!mounted || res.startsWith('error:')) return;
-    setState(() => _invited.add(key));
-    showToast('已向 ${phone['name']} 发送邀请，请在手机上输入链接码');
-    Timer(const Duration(seconds: 15), () {
-      if (mounted) setState(() => _invited.remove(key));
+    setState(() => _connecting.add(key));
+    showToast('正在连接 ${phone['name']}');
+    Timer(const Duration(seconds: 8), () {
+      if (mounted) setState(() => _connecting.remove(key));
     });
   }
 
@@ -104,18 +103,18 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
             if (_enabled)
               LayoutBuilder(builder: (context, c) {
                 final wide = c.maxWidth > 760;
-                final code = _codeCard(theme);
+                final info = _infoCard(theme);
                 final phones = _phonesCard(theme);
                 return wide
                     ? Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          SizedBox(width: 340, child: code),
+                          SizedBox(width: 340, child: info),
                           const SizedBox(width: 20),
                           Expanded(child: phones),
                         ],
                       )
-                    : Column(children: [code, const SizedBox(height: 20), phones]);
+                    : Column(children: [info, const SizedBox(height: 20), phones]);
               })
             else
               _disabledCard(theme),
@@ -145,7 +144,7 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
               const Text('无线副屏',
                   style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
               const SizedBox(height: 4),
-              Text('把手机或平板变成这台电脑的扩展屏幕，支持触屏操作。局域网内自动直连，不经过中继。',
+              Text('把同一局域网里的手机或平板变成这台电脑的扩展屏幕，点一下即可连接，支持触屏操作。',
                   style: TextStyle(color: theme.hintColor)),
             ],
           ),
@@ -199,9 +198,12 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
           const Text('开启后：',
               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
           const SizedBox(height: 10),
-          _step(theme, '1', '本机在局域网中可被手机发现，并显示一个一次性链接码。'),
-          _step(theme, '2', '手机输入链接码后，电脑上会多出一块与手机分辨率匹配的显示器。'),
-          _step(theme, '3', '断开连接后这块显示器自动移除。'),
+          _step(theme, '1', '同一局域网里打开了“无线副屏”页面的手机会出现在列表中。'),
+          _step(theme, '2', '在这里点手机的“连接”，或在手机上点这台电脑，手机就会自动连上。'),
+          _step(theme, '3', '电脑上会多出一块与手机分辨率匹配的显示器，断开后自动移除。'),
+          const SizedBox(height: 6),
+          Text('开启期间，同一局域网内的任何手机都可以直接连接，无需确认。',
+              style: TextStyle(color: theme.hintColor, fontSize: 12)),
         ],
       ),
     );
@@ -226,72 +228,33 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
     );
   }
 
-  String _formatCode(String code) =>
-      code.length == 6 ? '${code.substring(0, 3)} ${code.substring(3)}' : code;
-
-  String _formatId(String id) {
-    final b = StringBuffer();
-    for (var i = 0; i < id.length; i++) {
-      if (i > 0 && (id.length - i) % 3 == 0) b.write(' ');
-      b.write(id[i]);
-    }
-    return b.toString();
-  }
-
-  Widget _codeCard(ThemeData theme) {
-    final code = (_state['code'] ?? '') as String;
-    final expires = (_state['expires_in'] ?? 0) as int;
-    final id = (_state['id'] ?? '') as String;
+  Widget _infoCard(ThemeData theme) {
+    final name = (_state['name'] ?? '') as String;
     final addrs = ((_state['addrs'] ?? []) as List).cast<String>();
     return _card(
       theme,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('链接码', style: TextStyle(color: theme.hintColor)),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: SelectableText(
-                  _formatCode(code),
-                  style: TextStyle(
-                    fontSize: 40,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 4,
-                    color: theme.colorScheme.primary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: '复制',
-                icon: const Icon(Icons.copy, size: 18),
-                onPressed: code.isEmpty
-                    ? null
-                    : () {
-                        Clipboard.setData(ClipboardData(text: code));
-                        showToast('已复制链接码');
-                      },
-              ),
-              IconButton(
-                tooltip: '换一个',
-                icon: const Icon(Icons.refresh, size: 20),
-                onPressed: () => _call('desktop-refresh-code'),
-              ),
-            ],
-          ),
-          Text(
-              '一次有效，${(expires / 60).ceil()} 分钟后自动更换',
-              style: TextStyle(color: theme.hintColor, fontSize: 12)),
-          const Divider(height: 28),
-          _infoRow(theme, '本机 ID', _formatId(id)),
+          Row(children: [
+            Icon(Icons.wifi_tethering, color: theme.colorScheme.primary),
+            const SizedBox(width: 8),
+            const Text('正在局域网中广播',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+          ]),
+          const SizedBox(height: 14),
+          _infoRow(theme, '电脑名称', name),
           const SizedBox(height: 6),
           _infoRow(theme, '局域网地址', addrs.isEmpty ? '未检测到' : addrs.join('  ')),
-          const SizedBox(height: 14),
+          const Divider(height: 28),
           Text(
-            '不在同一局域网时，在手机的“无线副屏”页面输入本机 ID 和链接码，'
-            '会通过已配置的 ID/中继服务器连接。',
+            '在手机上打开 RUSTDESK2.0 的“无线副屏”页面，点这台电脑即可连接；'
+            '也可以在右侧列表中点手机的“连接”。',
+            style: TextStyle(color: theme.hintColor, fontSize: 12, height: 1.5),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '开启期间，同一局域网内的任何手机都可以直接连接，无需确认；不用时请关闭。',
             style: TextStyle(color: theme.hintColor, fontSize: 12, height: 1.5),
           ),
         ],
@@ -363,7 +326,7 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
 
   Widget _phoneTile(ThemeData theme, Map<String, dynamic> p) {
     final key = p['key'] as String;
-    final invited = _invited.contains(key);
+    final connecting = _connecting.contains(key);
     final w = p['width'] ?? 0;
     final h = p['height'] ?? 0;
     return Container(
@@ -389,16 +352,19 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
               ],
             ),
           ),
-          invited
+          connecting
               ? OutlinedButton.icon(
-                  onPressed: () => _invite(p),
-                  icon: const Icon(Icons.check, size: 16),
-                  label: const Text('已邀请'),
+                  onPressed: null,
+                  icon: const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 1.5)),
+                  label: const Text('连接中'),
                 )
               : ElevatedButton.icon(
-                  onPressed: () => _invite(p),
-                  icon: const Icon(Icons.send, size: 16),
-                  label: const Text('邀请'),
+                  onPressed: () => _connect(p),
+                  icon: const Icon(Icons.cast, size: 16),
+                  label: const Text('连接'),
                 ),
         ],
       ),

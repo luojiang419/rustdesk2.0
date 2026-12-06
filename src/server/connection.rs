@@ -2591,8 +2591,8 @@ impl Connection {
         true
     }
 
-    /// Handles a login with the wireless display link code. `None` lets the normal password
-    /// flow continue; `Some(keep_alive)` means the login was handled here.
+    /// Handles a login on the wireless display listener with a one-time invitation token.
+    /// `None` lets the normal password flow continue; `Some(keep_alive)` means it was handled.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     async fn try_wireless_display_login(
         &mut self,
@@ -2619,20 +2619,19 @@ impl Connection {
             return Some(true);
         }
         let matched = !password.is_empty()
-            && wd::take_code_if(|code| self.matches_remote_code(code));
+            && wd::take_token_if(|token| self.matches_remote_code(token));
         if !matched {
             if !listener {
                 return None;
             }
             self.update_failure_with_scope(failure, false, 0, FailureScope::Default);
-            wd::record_listener_failure();
             self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_WRONG)
                 .await;
             return Some(true);
         }
         self.update_failure_with_scope(failure, true, 0, FailureScope::Default);
         self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::TemporaryPassword);
-        // The code proves presence at this computer; no second factor on top of it.
+        // The token came from this computer's own invitation; no second factor on top of it.
         self.require_2fa = None;
         // The phone requests its exact size after receiving the first frame.
         let (width, height) = (2400, 1080);
@@ -3042,10 +3041,10 @@ impl Connection {
                 self.try_start_cm_ipc();
             }
 
-            // A link code is a fresh secret shown on this computer, so it is checked before the
-            // approve mode: the person entering it is the one who started the pairing.
+            // Wireless display is LAN-only and needs no approval: a phone that got a one-time
+            // token from this computer's invitation is let in (see `wireless_display`).
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            if self.wireless_display_listener || !lr.password.is_empty() {
+            if self.wireless_display_listener {
                 if let Some(keep_alive) = self
                     .try_wireless_display_login(&lr.password, &lr.my_id, &lr.my_name)
                     .await
