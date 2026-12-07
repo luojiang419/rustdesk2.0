@@ -28,23 +28,33 @@ Future<void> setSimpleLayout(bool on) async {
 class MyDevice {
   String id;
   String group;
+  // Kept here because a peer's own config (and its alias) is dropped until
+  // the first successful connection records its platform.
+  String alias;
   final String source; // lan, manual, connected, import
   final int addedAt;
 
   MyDevice(
       {required this.id,
       this.group = '',
+      this.alias = '',
       required this.source,
       required this.addedAt});
 
   factory MyDevice.fromJson(Map<String, dynamic> json) => MyDevice(
       id: json['id'] as String? ?? '',
       group: json['group'] as String? ?? '',
+      alias: json['alias'] as String? ?? '',
       source: json['source'] as String? ?? 'manual',
       addedAt: json['addedAt'] as int? ?? 0);
 
-  Map<String, dynamic> toJson() =>
-      {'id': id, 'group': group, 'source': source, 'addedAt': addedAt};
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'group': group,
+        if (alias.isNotEmpty) 'alias': alias,
+        'source': source,
+        'addedAt': addedAt
+      };
 }
 
 /// The stored list. Device details (name, saved password, platform) stay in
@@ -103,12 +113,21 @@ class MyDevicesData {
   bool contains(String id) => devices.any((d) => d.id == id);
 
   /// Adds [id] unless present; returns whether it was added.
-  bool add(String id, String source, {String group = '', int? now}) {
+  MyDevice? find(String id) {
+    for (final d in devices) {
+      if (d.id == id) return d;
+    }
+    return null;
+  }
+
+  bool add(String id, String source,
+      {String group = '', String alias = '', int? now}) {
     id = id.trim();
     if (id.isEmpty || contains(id)) return false;
     devices.add(MyDevice(
         id: id,
         group: group,
+        alias: alias.trim(),
         source: source,
         addedAt: now ?? DateTime.now().millisecondsSinceEpoch));
     dismissed.remove(id);
@@ -219,8 +238,9 @@ class MyDevicesModel extends ChangeNotifier {
     if (list.isNotEmpty) bind.queryOnlines(ids: list);
   }
 
-  Future<bool> add(String id, String source, {String group = ''}) async {
-    if (!data.add(id, source, group: group)) return false;
+  Future<bool> add(String id, String source,
+      {String group = '', String alias = ''}) async {
+    if (!data.add(id, source, group: group, alias: alias)) return false;
     await save();
     queryOnline([id.trim()]);
     return true;

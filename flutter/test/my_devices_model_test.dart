@@ -47,6 +47,13 @@ void main() {
     expect(data.devices.first.group, 'g');
   });
 
+  test('alias given at add time survives encode/decode', () {
+    final data = MyDevicesData()..add('a', 'manual', alias: ' Mac mini ');
+    final back = MyDevicesData.decode(data.encode());
+    expect(back.find('a')?.alias, 'Mac mini');
+    expect(back.find('b'), isNull);
+  });
+
   test('broken stored data falls back to an empty list', () {
     expect(MyDevicesData.decode('not json').devices, isEmpty);
     expect(MyDevicesData.decode('').imported, isFalse);

@@ -133,6 +133,14 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
   /// A device connected with "remember password" joins automatically.
   Future<void> _onRecentChanged() async {
     _refresh();
+    // A device added by hand gets its peer config on the first connection;
+    // copy the alias given at add time so the classic layout shows it too.
+    for (final p in gFFI.recentPeersModel.peers) {
+      final alias = _model.data.find(p.id)?.alias ?? '';
+      if (alias.isNotEmpty && p.alias.isEmpty) {
+        await bind.mainSetPeerAlias(id: p.id, alias: alias);
+      }
+    }
     if (!_model.data.imported) return;
     final added = <String>[];
     for (final id in _model.data.autoAddCandidates(await _recentWithPassword())) {
@@ -167,7 +175,13 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
     return state;
   }
 
-  String _nameOf(String id) => _peerOf(id)?.deviceName ?? id;
+  String _nameOf(String id) {
+    final peer = _peerOf(id);
+    if (peer != null && peer.alias.isNotEmpty) return peer.alias;
+    final alias = _model.data.find(id)?.alias ?? '';
+    if (alias.isNotEmpty) return alias;
+    return peer?.deviceName ?? id;
+  }
 
   void _connectTo(String id, {String mode = 'control'}) {
     final peer = _peerOf(id) ?? _bareIdPeer(id);
@@ -322,20 +336,17 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
                   crossAxisAlignment: WrapCrossAlignment.end,
                   children: [
                     Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Row(mainAxisSize: MainAxisSize.min, children: [
-                        Text(widget.deviceName, style: theme.textTheme.bodySmall),
-                        IconButton(
-                            tooltip: translate('Device name'),
-                            iconSize: 15,
-                            visualDensity: VisualDensity.compact,
-                            onPressed: bind.isDisableSettings() ? null : widget.onEditDeviceName,
-                            icon: const Icon(Icons.edit_outlined)),
-                      ]),
                       Text('本设备 ID', style: theme.textTheme.bodySmall),
                       const SizedBox(height: 4),
                       SelectableText(model.serverId.text,
                           style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700, letterSpacing: 1)),
                     ]),
+                    SizedBox(
+                      width: 260,
+                      child: _DeviceNameField(
+                          name: widget.deviceName,
+                          onEdit: bind.isDisableSettings() ? null : widget.onEditDeviceName),
+                    ),
                     SizedBox(
                       width: 260,
                       child: RemoteCodeField(
@@ -597,8 +608,10 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
           case 'fav':
             await _toggleFav(d.id);
           case 'rename':
-            final name = await _ask('重命名', '备注名', peer?.alias ?? '');
+            final name = await _ask('重命名', '备注名', _nameOf(d.id) == d.id ? '' : _nameOf(d.id));
             if (name != null) {
+              d.alias = name.trim();
+              await _model.save();
               await bind.mainSetPeerAlias(id: d.id, alias: name.trim());
               await bind.mainLoadRecentPeers();
               await bind.mainLoadFavPeers();
@@ -642,7 +655,7 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
         context: context, builder: (_) => _AddDeviceDialog(groups: _model.data.groups));
     if (result == null) return;
     final (id, alias, group) = result;
-    if (!await _model.add(id, 'manual', group: group)) {
+    if (!await _model.add(id, 'manual', group: group, alias: alias)) {
       showToast('该设备已在我的设备中');
       return;
     }
@@ -1058,6 +1071,36 @@ class _AddDeviceDialogState extends State<_AddDeviceDialog> {
                 : () => Navigator.pop(context, (id, _alias.text.trim(), _group)),
             child: const Text('添加')),
       ],
+    );
+  }
+}
+
+/// Looks like the connection code field next to it; a tap opens the device
+/// name dialog, which also shows the default name.
+class _DeviceNameField extends StatelessWidget {
+  final String name;
+  final VoidCallback? onEdit;
+
+  const _DeviceNameField({required this.name, this.onEdit});
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onEdit,
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: translate('Device name'),
+          floatingLabelBehavior: FloatingLabelBehavior.always,
+          enabled: onEdit != null,
+          suffixIcon: onEdit == null
+              ? null
+              : IconButton(
+                  tooltip: translate('Edit'),
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  onPressed: onEdit),
+        ),
+        child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
     );
   }
 }
