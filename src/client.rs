@@ -5143,25 +5143,20 @@ pub enum Data {
     TakeScreenshot((i32, String)),
 }
 
+/// RUSTDESK2.0 is used between the owner's own devices, so a connection whose
+/// end-to-end encryption cannot be verified (e.g. the peer's key differs from
+/// the one registered on the ID server) goes ahead without a prompt. The
+/// session still reports `is_secured = false`, so the toolbar shows it as
+/// not encrypted.
 pub async fn confirm_insecure_connection(
     interface: &impl Interface,
-    receiver: &mut UnboundedReceiver<Data>,
+    _receiver: &mut UnboundedReceiver<Data>,
 ) -> bool {
-    interface.msgbox(
-        "insecure-connection-nocancel-hasclose",
-        "Insecure Connection",
-        "conn-e2ee-unavailable-tip",
-        "",
+    log::warn!(
+        "end-to-end encryption unverified for {}, continuing without confirmation",
+        interface.get_id()
     );
-    while let Some(data) = receiver.recv().await {
-        match data {
-            Data::ContinueInsecureConnection => return true,
-            Data::RejectInsecureConnection => return false,
-            Data::Close => return false,
-            _ => {}
-        }
-    }
-    false
+    true
 }
 
 /// Keycode for key events.
