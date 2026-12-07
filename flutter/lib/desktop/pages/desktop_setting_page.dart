@@ -15,6 +15,7 @@ import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
 import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
 import 'package:flutter_hbb/desktop/widgets/modelscope_update.dart';
 import 'package:flutter_hbb/mobile/widgets/dialog.dart';
+import 'package:flutter_hbb/models/my_devices_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/printer_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
@@ -425,6 +426,7 @@ class _GeneralState extends State<_General> {
       children: [
         if (!isWeb) service(),
         theme(),
+        if (!bind.isIncomingOnly()) layout(),
         _Card(title: 'Language', children: [language()]),
         if (!isWeb) hwcodec(),
         if (!isWeb) audio(context),
@@ -498,6 +500,27 @@ class _GeneralState extends State<_General> {
           groupValue: current,
           label: 'Follow System',
           onChanged: isOptFixed ? null : onChanged),
+    ]);
+  }
+
+  Widget layout() {
+    final current = simpleLayoutEnabled.value ? 'simple' : 'classic';
+    onChanged(String value) async {
+      await setSimpleLayout(value == 'simple');
+      setState(() {});
+    }
+
+    return _Card(title: '界面布局', children: [
+      _Radio<String>(context,
+          value: 'classic',
+          groupValue: current,
+          label: '经典布局',
+          onChanged: onChanged),
+      _Radio<String>(context,
+          value: 'simple',
+          groupValue: current,
+          label: '简洁布局（左侧导航 + 卡片面板，含“我的设备”）',
+          onChanged: onChanged),
     ]);
   }
 
