@@ -1123,6 +1123,9 @@ final _kButtonShape = RoundedRectangleBorder(borderRadius: BorderRadius.circular
 const _kButtonText = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
 
 ButtonStyle _primaryButtonStyle() => ElevatedButton.styleFrom(
+      // The dark theme leaves elevated buttons grey; pin the brand colour.
+      backgroundColor: MyTheme.accent,
+      foregroundColor: Colors.white,
       minimumSize: _kButtonMinSize,
       padding: _kButtonPadding,
       shape: _kButtonShape,
