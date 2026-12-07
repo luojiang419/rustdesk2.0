@@ -354,7 +354,9 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
                           onSave: model.saveRemoteCode,
                           editable: !bind.isDisableSettings()),
                     ),
-                    OutlinedButton(
+                    OutlinedButton.icon(
+                      style: _secondaryButtonStyle(theme),
+                      icon: const Icon(Icons.copy_rounded, size: 16),
                       onPressed: () {
                         final code = model.remoteCode;
                         Clipboard.setData(ClipboardData(
@@ -363,7 +365,7 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
                                 : '设备 ID：${model.serverId.text}\n连接码：$code'));
                         showToast(translate('Copied'));
                       },
-                      child: const Text('复制并分享'),
+                      label: const Text('复制并分享'),
                     ),
                   ],
                 ),
@@ -407,7 +409,7 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
               DropdownMenuItem(value: 'tunnel', child: Text('TCP 隧道')),
             ],
           ),
-          SizedBox(height: 40, child: ElevatedButton(onPressed: go, child: const Text('连接'))),
+          ElevatedButton(style: _primaryButtonStyle(), onPressed: go, child: const Text('连接')),
         ]),
         const Divider(height: 32),
         Row(children: [
@@ -476,7 +478,10 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
         const Spacer(),
         if (!favoritesOnly)
           ElevatedButton.icon(
-              onPressed: _addDevice, icon: const Icon(Icons.add, size: 18), label: const Text('添加设备')),
+              style: _primaryButtonStyle(),
+              onPressed: _addDevice,
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('添加设备')),
       ]),
       const SizedBox(height: 12),
       Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -577,11 +582,17 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
         Row(children: [
           Expanded(
               child: ElevatedButton(
-                  onPressed: () => _connectTo(d.id), child: const Text('远程控制'))),
-          const SizedBox(width: 8),
-          OutlinedButton(onPressed: () => _connectTo(d.id, mode: 'file'), child: const Text('文件')),
+                  style: _primaryButtonStyle(),
+                  onPressed: () => _connectTo(d.id),
+                  child: const Text('远程控制'))),
           const SizedBox(width: 8),
           OutlinedButton(
+              style: _secondaryButtonStyle(theme),
+              onPressed: () => _connectTo(d.id, mode: 'file'),
+              child: const Text('文件')),
+          const SizedBox(width: 8),
+          OutlinedButton(
+              style: _secondaryButtonStyle(theme),
               onPressed: peer?.platform == kPeerPlatformAndroid
                   ? null
                   : () => _connectTo(d.id, mode: 'cast'),
@@ -1104,3 +1115,30 @@ class _DeviceNameField extends StatelessWidget {
     );
   }
 }
+
+// One size for every action button on the simple layout pages.
+const _kButtonMinSize = Size(88, 40);
+const _kButtonPadding = EdgeInsets.symmetric(horizontal: 18);
+final _kButtonShape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(8));
+const _kButtonText = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
+
+ButtonStyle _primaryButtonStyle() => ElevatedButton.styleFrom(
+      minimumSize: _kButtonMinSize,
+      padding: _kButtonPadding,
+      shape: _kButtonShape,
+      textStyle: _kButtonText,
+      elevation: 0,
+    );
+
+ButtonStyle _secondaryButtonStyle(ThemeData theme) => OutlinedButton.styleFrom(
+      minimumSize: _kButtonMinSize,
+      padding: _kButtonPadding,
+      shape: _kButtonShape,
+      textStyle: _kButtonText,
+      foregroundColor: theme.colorScheme.primary,
+    ).copyWith(
+      side: WidgetStateProperty.resolveWith((states) => BorderSide(
+          color: states.contains(WidgetState.disabled)
+              ? theme.disabledColor
+              : theme.colorScheme.primary.withValues(alpha: 0.6))),
+    );
