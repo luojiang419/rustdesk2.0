@@ -1183,7 +1183,7 @@ const _kCompactWindowWidth = 760.0;
 // Cards stop growing here: a wider window only adds empty space.
 const _kContentMaxWidth = 960.0;
 // Narrower cards stack their fields instead of putting two on a row.
-const _kTwoFieldWidth = 520.0;
+const _kTwoFieldWidth = 400.0;
 
 // One size for every action button on the simple layout pages.
 const _kButtonMinSize = Size(88, 40);
