@@ -3933,6 +3933,19 @@ class QualityMonitorModel with ChangeNotifier {
     return ffiModel.direct == false ? '$streamType (TURN)' : streamType;
   }
 
+  /// The route this session uses, labelled like the device cards: LAN only for
+  /// the discovered-address dial (`TCP/LAN` from the core), P2P for any other
+  /// direct connection, Relay when it goes through the relay server.
+  String? get connectionRoute {
+    final ffiModel = parent.target?.ffiModel;
+    final direct = ffiModel?.direct;
+    if (ffiModel == null || direct == null) return null;
+    if (!direct) return translate('Relay');
+    return ffiModel.cachedPeerData.streamType == 'TCP/LAN' ? 'LAN' : 'P2P';
+  }
+
+  bool get isRelayed => parent.target?.ffiModel.direct == false;
+
   checkShowQualityMonitor(SessionID sessionId) async {
     final show = await bind.sessionGetToggleOption(
             sessionId: sessionId, arg: 'show-quality-monitor') ==
