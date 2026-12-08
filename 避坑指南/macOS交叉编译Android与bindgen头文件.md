@@ -39,7 +39,7 @@ JDK 17、android-sdk（platform 36、build-tools 36.0.0、NDK 28.2.13676358；Gr
 
 ## 同类问题：Flutter 3.44 下插件编译报 `PluginRegistry.Registrar` 找不到
 
-Flutter 3.44 删除了 v1 embedding。项目为旧 Flutter 锁定的几个插件（file_picker 5.5.0、sqflite 2.2.0、flutter_plugin_android_lifecycle 2.0.17、git 版 uni_links）编 Android 时 `compileReleaseJavaWithJavac` 失败。处理方式见 `开发任务/28-无线副屏.md` 的“构建”一节：仅 Android 构建期间覆盖依赖并恢复锁文件。
+Flutter 3.44 删除了 v1 embedding。项目为旧 Flutter 锁定的几个插件（file_picker 5.5.0、sqflite 2.2.0、flutter_plugin_android_lifecycle 2.0.17、git 版 uni_links）编 Android 时 `compileReleaseJavaWithJavac` 失败。处理方式见 `开发任务/24-无线副屏.md` 的“构建”一节（Windows 端记录在 `开发任务/28-无线副屏.md`）：仅 Android 构建期间覆盖依赖并恢复锁文件。
 
 ## 同类问题：Gradle `Java heap space`
 
