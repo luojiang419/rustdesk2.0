@@ -18,7 +18,7 @@ import 'package:flutter_hbb/models/server_model.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
-enum _Page { assist, devices, favorites }
+enum _Page { assist, devices, favorites, device }
 
 /// The simple home layout: a sidebar with "My devices" and tools, and card
 /// panels for helping and controlling. Turned on in Settings › General.
@@ -41,6 +41,7 @@ class SimpleHomeView extends StatefulWidget {
 
 class _SimpleHomeViewState extends State<SimpleHomeView> {
   var _page = _Page.assist;
+  String? _selectedDevice;
   final _peerController = TextEditingController();
   final _searchController = TextEditingController();
   String _filter = 'all';
@@ -192,6 +193,12 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
       case 'tunnel':
         DesktopTabPage.openTcpTunnel(peer.id);
         break;
+      case 'terminal':
+        connectInPeerTab(context, peer, PeerTabIndex.recent, isTerminal: true);
+        break;
+      case 'view':
+        connectInPeerTab(context, peer, PeerTabIndex.recent, loginMethod: 'view-only');
+        break;
       case 'cast':
         castToPeer(context, peer, PeerTabIndex.recent);
         break;
@@ -251,6 +258,7 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
                       const SizedBox(height: 8),
                       switch (_page) {
                         _Page.assist => _assistPage(theme),
+                        _Page.device => _deviceDetails(theme),
                         _Page.devices => _devicesPage(theme, favoritesOnly: false),
                         _Page.favorites => _devicesPage(theme, favoritesOnly: true),
                       },
@@ -266,10 +274,7 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
   }
 
   Widget _sidebar(ThemeData theme, {required bool compact}) {
-    final online = _model.data.devices
-        .where((d) => _stateOf(d.id) != MyDeviceState.offline)
-        .toList()
-      ..sort((a, b) => (_favs.contains(b.id) ? 1 : 0) - (_favs.contains(a.id) ? 1 : 0));
+    final devices = _model.data.devices;
     Widget head(String text) => compact
         ? const Divider(height: 17, indent: 8, endIndent: 8)
         : Padding(
@@ -285,16 +290,18 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
         // A narrow window keeps only the icons; the online list needs names.
         if (!compact) ...[
           head('我的设备'),
-          for (final d in online.take(5))
+          for (final d in devices.take(5))
             _NavItem(
                 label: _nameOf(d.id),
-                dotColor: _onlineColor(theme),
-                active: false,
-                onTap: () => _connectTo(d.id)),
-          if (online.isEmpty)
+                dotColor: _stateOf(d.id) == MyDeviceState.offline
+                    ? theme.hintColor
+                    : _onlineColor(theme),
+                active: _page == _Page.device && _selectedDevice == d.id,
+                onTap: () => _showDevice(d.id)),
+          if (devices.isEmpty)
             Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                child: Text('暂无在线设备', style: theme.textTheme.bodySmall)),
+                child: Text('暂无设备', style: theme.textTheme.bodySmall)),
         ],
         item('全部设备', Icons.devices_other_outlined, _page == _Page.devices,
             () => setState(() => _page = _Page.devices)),
@@ -587,6 +594,80 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
     ]);
   }
 
+  void _showDevice(String id) => setState(() {
+        _selectedDevice = id;
+        _page = _Page.device;
+      });
+
+  Widget _deviceDetails(ThemeData theme) {
+    final device = _model.data.find(_selectedDevice ?? '');
+    if (device == null) return _devicesPage(theme, favoritesOnly: false);
+    final id = device.id;
+    final peer = _peerOf(id);
+    final state = _stateOf(id);
+    final online = state != MyDeviceState.offline;
+    final color = online ? _onlineColor(theme) : theme.hintColor;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(children: [
+          Icon(Icons.circle, color: color, size: 10),
+          const SizedBox(width: 8),
+          Text(online ? '在线' : '离线', style: TextStyle(color: color)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(_nameOf(id), maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.headlineSmall),
+          ),
+          _deviceMenu(device, peer, state),
+        ]),
+        const SizedBox(height: 16),
+        _Panel(
+          title: '设备操作',
+          subtitle: [peer?.platform ?? '', formatID(id)]
+              .where((text) => text.isNotEmpty)
+              .join(' · '),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            FilledButton.icon(
+              onPressed: () => _connectTo(id),
+              icon: const Icon(Icons.desktop_windows_outlined),
+              label: const Text('进入桌面'),
+            ),
+            const Divider(height: 32),
+            Wrap(spacing: 10, runSpacing: 8, children: [
+              OutlinedButton.icon(
+                onPressed: () => _connectTo(id, mode: 'file'),
+                icon: const Icon(Icons.folder_outlined, size: 18),
+                label: const Text('文件传输'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _connectTo(id, mode: 'view'),
+                icon: const Icon(Icons.visibility_outlined, size: 18),
+                label: const Text('观看模式'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _connectTo(id, mode: 'terminal'),
+                icon: const Icon(Icons.terminal, size: 18),
+                label: const Text('终端'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _connectTo(id, mode: 'tunnel'),
+                icon: const Icon(Icons.compare_arrows, size: 18),
+                label: const Text('端口映射'),
+              ),
+              if (online && peer?.platform != kPeerPlatformAndroid)
+                OutlinedButton.icon(
+                  onPressed: () => _connectTo(id, mode: 'cast'),
+                  icon: const Icon(Icons.cast_rounded, size: 18),
+                  label: const Text('投屏'),
+                ),
+            ]),
+          ]),
+        ),
+      ],
+    );
+  }
+
   Widget _deviceCard(ThemeData theme, MyDevice d) {
     final peer = _peerOf(d.id);
     final state = _stateOf(d.id);
@@ -648,6 +729,8 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
       icon: const Icon(Icons.more_vert, size: 18),
       onSelected: (v) async {
         switch (v) {
+          case 'details':
+            _showDevice(d.id);
           case 'tunnel':
             _connectTo(d.id, mode: 'tunnel');
           case 'copy':
@@ -685,6 +768,8 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
         }
       },
       itemBuilder: (_) => [
+        if (_page != _Page.device)
+          const PopupMenuItem(value: 'details', child: Text('设备详情')),
         const PopupMenuItem(value: 'tunnel', child: Text('TCP 隧道')),
         const PopupMenuItem(value: 'copy', child: Text('复制设备 ID')),
         if (state == MyDeviceState.offline)

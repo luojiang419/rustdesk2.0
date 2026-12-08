@@ -2436,6 +2436,10 @@ impl Connection {
     }
 
     fn try_start_cm(&mut self, peer_id: String, name: String, authorized: bool) {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if self.wireless_display.is_some() {
+            return;
+        }
         self.send_to_cm(ipc::Data::Login {
             id: self.inner.id(),
             is_file_transfer: self.file_transfer.is_some(),
@@ -2602,12 +2606,7 @@ impl Connection {
     /// Handles a login on the wireless display listener with a one-time invitation token.
     /// `None` lets the normal password flow continue; `Some(keep_alive)` means it was handled.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    async fn try_wireless_display_login(
-        &mut self,
-        password: &[u8],
-        my_id: &str,
-        my_name: &str,
-    ) -> Option<bool> {
+    async fn try_wireless_display_login(&mut self, password: &[u8]) -> Option<bool> {
         use crate::wireless_display::server as wd;
         let listener = self.wireless_display_listener;
         let is_display_session = self.file_transfer.is_none()
@@ -2622,12 +2621,15 @@ impl Connection {
             }
             return None;
         }
+        if !listener && (password.is_empty() || !self.stream.is_secured()) {
+            return None;
+        }
         let (failure, res) = self.check_failure(0).await;
         if !res {
-            return Some(true);
+            return if listener { Some(true) } else { None };
         }
         let matched = !password.is_empty()
-            && wd::take_token_if(|token| self.matches_remote_code(token));
+            && wd::take_token_if(!listener, |token| self.matches_remote_code(token));
         if !matched {
             if !listener {
                 return None;
@@ -2639,8 +2641,10 @@ impl Connection {
         }
         self.update_failure_with_scope(failure, true, 0, FailureScope::Default);
         self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::TemporaryPassword);
-        // The token came from this computer's own invitation; no second factor on top of it.
-        self.require_2fa = None;
+        if listener {
+            // The local token came from this computer's own invitation.
+            self.require_2fa = None;
+        }
         if let Err(err) = self.start_wireless_display().await {
             self.send_login_error(err).await;
             return Some(false);
@@ -2648,7 +2652,6 @@ impl Connection {
         if !self.send_logon_response_and_keep_alive().await {
             return Some(false);
         }
-        self.try_start_cm(my_id.to_owned(), my_name.to_owned(), self.authorized);
         Some(true)
     }
 
@@ -2900,6 +2903,9 @@ impl Connection {
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn try_start_cm_ipc(&mut self) {
+        if self.wireless_display.is_some() {
+            return;
+        }
         if let Some(p) = self.start_cm_ipc_para.take() {
             tokio::spawn(async move {
                 #[cfg(windows)]
@@ -3051,21 +3057,15 @@ impl Connection {
                 return false;
             }
 
+            // A matched display invitation has no connection manager window.
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if let Some(keep_alive) = self.try_wireless_display_login(&lr.password).await {
+                return keep_alive;
+            }
+
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if !should_use_terminal_os_login_scope(self.terminal, &lr.os_login.username) {
                 self.try_start_cm_ipc();
-            }
-
-            // Wireless display is LAN-only and needs no approval: a phone that got a one-time
-            // token from this computer's invitation is let in (see `wireless_display`).
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            if self.wireless_display_listener {
-                if let Some(keep_alive) = self
-                    .try_wireless_display_login(&lr.password, &lr.my_id, &lr.my_name)
-                    .await
-                {
-                    return keep_alive;
-                }
             }
 
             if self.is_recent_session(false) {

@@ -122,7 +122,7 @@ class _WirelessDisplayReceiverPageState
     _requestTimeout = Timer(const Duration(seconds: 8), () {
       if (!mounted || _requesting != id) return;
       setState(() => _requesting = null);
-      showToast('$name 没有响应，请确认电脑已开启无线副屏');
+      showToast('请在 $name 的副屏页面选择这台手机');
     });
   }
 
@@ -159,15 +159,60 @@ class _WirelessDisplayReceiverPageState
                   style: TextStyle(color: theme.colorScheme.error)),
             ),
           const SizedBox(height: 20),
-          _sectionTitle(theme, '局域网中的电脑'),
+          OutlinedButton.icon(
+            onPressed: _showNetworkConnect,
+            icon: const Icon(Icons.link),
+            label: const Text('按电脑 ID 连接'),
+          ),
+          const SizedBox(height: 12),
+          _sectionTitle(theme, '附近的电脑'),
           if (_desktops.isEmpty)
             _emptyHint(theme,
-                '未发现开启了无线副屏的电脑。请在电脑上打开 RUSTDESK2.0 的“无线副屏”页面并开启，且与手机连接同一个局域网。')
+                '请确认手机和电脑在同一局域网，或已通过数据线开启 USB 网络共享。')
           else
             ..._desktops.map((d) => _desktopTile(theme, d)),
         ],
       ),
     );
+  }
+
+  Future<void> _showNetworkConnect() async {
+    var id = '';
+    var token = '';
+    final result = await showDialog<(String, String)>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('按电脑 ID 连接'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+            decoration: const InputDecoration(labelText: '电脑 ID'),
+            onChanged: (value) => id = value.replaceAll(' ', ''),
+          ),
+          TextField(
+            decoration: const InputDecoration(labelText: '副屏邀请凭据'),
+            autocorrect: false,
+            onChanged: (value) => token = value.trim(),
+          ),
+        ]),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (id.isNotEmpty && token.isNotEmpty) {
+                Navigator.pop(dialogContext, (id, token));
+              }
+            },
+            child: const Text('连接'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && !_inSession && result != null) {
+      await _open(result.$1, result.$2);
+    }
   }
 
   Widget _statusCard(ThemeData theme, int w, int h) {
@@ -191,7 +236,7 @@ class _WirelessDisplayReceiverPageState
                 Text('$_deviceName  ·  $w×$h',
                     style: TextStyle(color: theme.hintColor, fontSize: 12)),
                 const SizedBox(height: 4),
-                Text('点下方的电脑即可连接；保持本页打开，电脑端也能直接连接本机',
+                Text('保持本页打开，在电脑上选择本机即可连接。也可向电脑发出连接请求。',
                     style: TextStyle(color: theme.hintColor, fontSize: 12)),
               ],
             ),

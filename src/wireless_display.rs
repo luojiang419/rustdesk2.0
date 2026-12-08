@@ -1,18 +1,17 @@
 //! Wireless display: use a phone or tablet as an extra monitor of this computer.
 //!
-//! LAN only, no code to type: discover, click, connect.
+//! Discover on LAN or USB networking, or issue an invitation for an ID session.
 //!
 //! Roles:
 //! - The computer ("desktop") announces itself on the LAN and lists phones waiting to become a
-//!   display. Clicking a phone, or a phone asking to connect, makes the computer issue a one-time
+//!   display. Selecting a phone on the computer makes it issue a one-time
 //!   token and send it to that phone in an invitation. Its server process listens on
 //!   [`LISTEN_PORT`] for LAN connections, which may only log in with such a token, and creates a
 //!   virtual monitor for every session.
 //! - The phone ("receiver") announces itself, lists computers, and on an invitation connects
 //!   straight to the computer's LAN address with the token as password.
 //!
-//! Any phone on the LAN can connect while wireless display is enabled on the computer; that is
-//! the chosen trade-off for a LAN-only feature. Tokens only stop replays and off-LAN logins.
+//! A phone can request discovery, but its invitation is issued by the desktop user.
 //!
 //! Discovery packets are `MAGIC` followed by JSON and travel over UDP [`DISCOVERY_PORT`].
 // Phones compile only the receiver role; the computer-side helpers are unused there.
@@ -37,13 +36,10 @@ use std::{
 
 pub const DISCOVERY_PORT: u16 = (RENDEZVOUS_PORT + 4) as u16;
 pub const LISTEN_PORT: u16 = (RENDEZVOUS_PORT + 5) as u16;
-/// "Y" while this computer accepts wireless display sessions.
-pub const OPTION_ENABLED: &str = "wireless-display-enabled";
 /// `<token>|<unix expiry>` entries joined by `;`. Written by the UI process when it invites a
 /// phone, consumed by the server process when that phone logs in.
 pub const OPTION_TOKENS: &str = "wireless-display-tokens";
-/// Link codes of earlier versions; cleared when the feature is toggled.
-const OPTION_LEGACY_CODE: &str = "wireless-display-code";
+const OPTION_ID_TOKENS: &str = "wireless-display-id-tokens";
 const MAGIC: &[u8] = b"RDWD1";
 const TOKEN_TTL_SECS: u64 = 60;
 const MAX_TOKENS: usize = 4;
@@ -114,6 +110,31 @@ fn local_ipv4s() -> Vec<Ipv4Addr> {
         }
     }
     v
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn usb_network_address(peer: IpAddr) -> Option<Ipv4Addr> {
+    #[cfg(windows)]
+    if let IpAddr::V4(peer) = peer {
+        for interface in default_net::get_interfaces() {
+            let description = interface.description.unwrap_or_default().to_ascii_lowercase();
+            if !["rndis", "remote ndis", "usb ethernet"]
+                .iter()
+                .any(|name| description.contains(name))
+            {
+                continue;
+            }
+            for address in interface.ipv4 {
+                let mask = u32::from(address.netmask);
+                if u32::from(address.addr) & mask == u32::from(peer) & mask {
+                    return Some(address.addr);
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = peer;
+    None
 }
 
 fn broadcast_targets() -> Vec<SocketAddr> {
@@ -299,19 +320,23 @@ pub mod desktop {
     }
 
     /// Registers a fresh one-time token with the server process and returns it.
-    fn issue_token() -> String {
+    fn issue_token(option: &str) -> String {
         let token = new_token();
         set_option(
-            OPTION_TOKENS.to_owned(),
-            add_token(&get_option(OPTION_TOKENS), &token, now_secs()),
+            option.to_owned(),
+            add_token(&get_option(option), &token, now_secs()),
         );
         token
     }
 
     fn send_invite(socket: &UdpSocket, addr: SocketAddr) -> ResultType<()> {
+        let mut desktop = current_info();
+        if let Some(address) = usb_network_address(addr.ip()) {
+            desktop.addrs = vec![address.to_string()];
+        }
         let packet = Packet::Invite {
-            desktop: current_info(),
-            token: issue_token(),
+            desktop,
+            token: issue_token(OPTION_TOKENS),
         };
         socket.send_to(&encode(&packet), addr)?;
         log::info!("wireless display: invited {}", addr);
@@ -319,19 +344,23 @@ pub mod desktop {
     }
 
     pub fn is_enabled() -> bool {
-        get_option(OPTION_ENABLED) == "Y" && super::desktop_unavailable().is_empty()
+        super::desktop_unavailable().is_empty()
+            && !hbb_common::config::is_outgoing_only()
+            && !hbb_common::config::option2bool("stop-service", &get_option("stop-service"))
     }
 
-    pub fn set_enabled(on: bool) {
-        set_option(
-            OPTION_ENABLED.to_owned(),
-            if on { "Y".to_owned() } else { "".to_owned() },
-        );
-        set_option(OPTION_LEGACY_CODE.to_owned(), "".to_owned());
-        if !on {
-            set_option(OPTION_TOKENS.to_owned(), "".to_owned());
-            stop();
+    pub fn issue_id_invitation() -> ResultType<String> {
+        if !is_enabled() {
+            hbb_common::bail!("副屏服务当前不可用");
         }
+        let id = crate::ui_interface::get_id();
+        if id.is_empty() {
+            hbb_common::bail!("本设备 ID 尚未就绪");
+        }
+        Ok(serde_json::json!({
+            "invitationId": id,
+            "invitationCode": issue_token(OPTION_ID_TOKENS),
+        }).to_string())
     }
 
     /// Starts announcing this computer and collecting phones. Idempotent.
@@ -385,11 +414,6 @@ pub mod desktop {
                 Some(Packet::PhoneHere { phone }) => remember_phone(phone, addr),
                 Some(Packet::ConnectRequest { phone }) => {
                     remember_phone(phone, addr);
-                    if is_enabled() {
-                        if let Err(err) = send_invite(&socket, addr) {
-                            log::error!("wireless display: invite {} failed: {}", addr, err);
-                        }
-                    }
                 }
                 _ => {}
             }
@@ -398,11 +422,7 @@ pub mod desktop {
     }
 
     fn remember_phone(phone: PhoneInfo, addr: SocketAddr) {
-        let key = if phone.id.is_empty() {
-            addr.ip().to_string()
-        } else {
-            phone.id.clone()
-        };
+        let key = addr.ip().to_string();
         STATE.lock().unwrap().phones.insert(
             key,
             Seen {
@@ -415,6 +435,9 @@ pub mod desktop {
 
     /// Tells a discovered phone to connect now.
     pub fn connect(phone_key: &str) -> ResultType<()> {
+        if !is_enabled() {
+            hbb_common::bail!("副屏服务当前不可用");
+        }
         let (socket, addr) = {
             let state = STATE.lock().unwrap();
             let Some(seen) = state.phones.get(phone_key) else {
@@ -445,10 +468,14 @@ pub mod desktop {
                     "width": seen.info.width,
                     "height": seen.info.height,
                     "addr": seen.addr.ip().to_string(),
+                    "usb": usb_network_address(seen.addr.ip()).is_some(),
                 })
             })
             .collect();
-        phones.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        phones.sort_by(|a, b| {
+            b["usb"].as_bool().cmp(&a["usb"].as_bool())
+                .then_with(|| a["name"].as_str().cmp(&b["name"].as_str()))
+        });
         serde_json::json!({
             "enabled": enabled,
             "unavailable": super::desktop_unavailable(),
@@ -547,8 +574,12 @@ pub mod receiver {
         }
         // The address the packet came from is reachable for sure; try it first.
         let from = addr.ip().to_string();
-        desktop.addrs.retain(|a| a != &from);
-        desktop.addrs.insert(0, from);
+        if token.is_some() {
+            desktop.addrs = vec![from];
+        } else {
+            desktop.addrs.retain(|a| a != &from);
+            desktop.addrs.insert(0, from);
+        }
         let mut state = STATE.lock().unwrap();
         if let Some(token) = token.filter(|t| !t.is_empty()) {
             state.invite = Some((desktop.clone(), token));
@@ -730,19 +761,22 @@ pub mod server {
     }
 
     fn is_enabled() -> bool {
-        Config::get_option(OPTION_ENABLED) == "Y" && super::desktop_unavailable().is_empty()
+        super::desktop_unavailable().is_empty()
+            && !hbb_common::config::is_outgoing_only()
+            && !option2bool("stop-service", &Config::get_option("stop-service"))
     }
 
     /// Consumes a one-time token if `matches` accepts one. One token admits one session.
-    pub fn take_token_if(matches: impl Fn(&str) -> bool) -> bool {
+    pub fn take_token_if(id_connection: bool, matches: impl Fn(&str) -> bool) -> bool {
         let _lock = TOKENS.lock().unwrap();
         if !is_enabled() {
             return false;
         }
-        let Some(rest) = take_token(&Config::get_option(OPTION_TOKENS), now_secs(), matches) else {
+        let option = if id_connection { OPTION_ID_TOKENS } else { OPTION_TOKENS };
+        let Some(rest) = take_token(&Config::get_option(option), now_secs(), matches) else {
             return false;
         };
-        Config::set_option(OPTION_TOKENS.to_owned(), rest);
+        Config::set_option(option.to_owned(), rest);
         true
     }
 
@@ -751,8 +785,7 @@ pub mod server {
     pub async fn listen(server: ServerPtr) {
         let mut listener: Option<hbb_common::tokio::net::TcpListener> = None;
         loop {
-            let enabled = is_enabled()
-                && !option2bool("stop-service", &Config::get_option("stop-service"));
+            let enabled = is_enabled();
             if !enabled {
                 if listener.take().is_some() {
                     log::info!("wireless display: listener stopped");
@@ -921,22 +954,9 @@ pub fn ffi(command: &str) -> String {
     let (command, arg) = command.split_once(':').unwrap_or((command, ""));
     let result: ResultType<String> = match command {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        "desktop-set-enabled" => {
-            let on = arg == "Y";
-            if on && !desktop_unavailable().is_empty() {
-                Err(hbb_common::anyhow::anyhow!("{}", desktop_unavailable()))
-            } else if on {
-                desktop::start().map(|_| {
-                    desktop::set_enabled(true);
-                    desktop::poll()
-                })
-            } else {
-                desktop::set_enabled(false);
-                Ok(desktop::poll())
-            }
-        }
+        "desktop-id-invite" => desktop::issue_id_invitation(),
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        "desktop-start" => {
+        "desktop-start" | "desktop-poll" => {
             if desktop::is_enabled() {
                 desktop::start().map(|_| desktop::poll())
             } else {
@@ -948,8 +968,6 @@ pub fn ffi(command: &str) -> String {
             desktop::stop();
             Ok(String::new())
         }
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        "desktop-poll" => Ok(desktop::poll()),
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         "desktop-connect" => desktop::connect(arg).map(|_| String::new()),
         "receiver-start" => receiver::start(arg).map(|_| receiver::poll()),

@@ -144,21 +144,17 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
               const Text('无线副屏',
                   style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
               const SizedBox(height: 4),
-              Text('把同一局域网里的手机或平板变成这台电脑的扩展屏幕，点一下即可连接，支持触屏操作。',
+              Text('把手机或平板用作这台电脑的扩展屏，支持局域网、USB 网络共享和跨网络邀请。',
                   style: TextStyle(color: theme.hintColor)),
             ],
           ),
         ),
-        const SizedBox(width: 16),
-        Text(_enabled ? '已开启' : '已关闭',
-            style: TextStyle(color: theme.hintColor)),
-        const SizedBox(width: 8),
-        Switch(
-          value: _enabled,
-          onChanged: _state.isEmpty || _unavailable.isNotEmpty
-              ? null
-              : (v) => _call('desktop-set-enabled:${v ? 'Y' : 'N'}'),
-        ),
+        if (_enabled)
+          TextButton.icon(
+            onPressed: _showNetworkInvite,
+            icon: const Icon(Icons.link),
+            label: const Text('跨网络邀请'),
+          ),
       ],
     );
   }
@@ -189,40 +185,31 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
     );
   }
 
-  Widget _disabledCard(ThemeData theme) {
-    return _card(
-      theme,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text('开启后：',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 10),
-          _step(theme, '1', '同一局域网里打开了“无线副屏”页面的手机会出现在列表中。'),
-          _step(theme, '2', '在这里点手机的“连接”，或在手机上点这台电脑，手机就会自动连上。'),
-          _step(theme, '3', '电脑上会多出一块与手机分辨率匹配的显示器，断开后自动移除。'),
-          const SizedBox(height: 6),
-          Text('开启期间，同一局域网内的任何手机都可以直接连接，无需确认。',
-              style: TextStyle(color: theme.hintColor, fontSize: 12)),
-        ],
-      ),
-    );
-  }
+  Widget _disabledCard(ThemeData theme) => _card(
+        theme,
+        child: Text(_state.isEmpty ? '正在准备副屏服务…' :
+            '副屏服务暂不可用，请检查后台服务是否运行。'),
+      );
 
-  Widget _step(ThemeData theme, String n, String text) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          CircleAvatar(
-            radius: 10,
-            backgroundColor: theme.colorScheme.primary.withOpacity(0.15),
-            child: Text(n,
-                style: TextStyle(fontSize: 11, color: theme.colorScheme.primary)),
-          ),
-          const SizedBox(width: 10),
-          Expanded(child: Text(text)),
+  Future<void> _showNetworkInvite() async {
+    final result = await bind.mainGetCommon(key: 'wireless-display:desktop-id-invite');
+    if (!mounted) return;
+    if (result.startsWith('error:')) {
+      showToast(result.substring(6));
+      return;
+    }
+    final invite = jsonDecode(result) as Map<String, dynamic>;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('跨网络副屏邀请'),
+        content: SelectableText(
+          '电脑 ID：${invite['invitationId']}\n'
+          '邀请凭据：${invite['invitationCode']}\n\n'
+          '在手机副屏页面选择“按电脑 ID 连接”。凭据 60 秒内有效，仅可使用一次。',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('关闭')),
         ],
       ),
     );
@@ -248,13 +235,12 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
           _infoRow(theme, '局域网地址', addrs.isEmpty ? '未检测到' : addrs.join('  ')),
           const Divider(height: 28),
           Text(
-            '在手机上打开 RUSTDESK2.0 的“无线副屏”页面，点这台电脑即可连接；'
-            '也可以在右侧列表中点手机的“连接”。',
+            '手机打开 RUSTDESK2.0 的“无线副屏”页面后，在右侧选择手机连接。',
             style: TextStyle(color: theme.hintColor, fontSize: 12, height: 1.5),
           ),
           const SizedBox(height: 8),
           Text(
-            '开启期间，同一局域网内的任何手机都可以直接连接，无需确认；不用时请关闭。',
+            '有线副屏：用数据线连接 Android 手机并开启系统的 USB 网络共享，然后选择标为 USB 的连接。',
             style: TextStyle(color: theme.hintColor, fontSize: 12, height: 1.5),
           ),
         ],
@@ -347,7 +333,7 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
                 Text('${p['name']}',
                     style: const TextStyle(fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
-                Text('${w}×$h  ·  ${p['addr']}',
+                Text('${w}×$h  ·  ${p['usb'] == true ? 'USB' : '局域网'}  ·  ${p['addr']}',
                     style: TextStyle(color: theme.hintColor, fontSize: 12)),
               ],
             ),

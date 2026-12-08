@@ -2905,6 +2905,7 @@ pub struct LoginConfigHandler {
     password: Vec<u8>, // remember password for reconnect
     pub(super) remember: Option<bool>,
     login_method: login_method::LoginMethod,
+    session_view_only: Option<bool>,
     pub(crate) lan_endpoint: Option<SocketAddr>,
     config: PeerConfig,
     pub port_forward: (String, i32),
@@ -3027,7 +3028,8 @@ impl LoginConfigHandler {
         self.id = id;
         self.conn_type = conn_type;
         self.login_method = Default::default();
-        if !login_method.is_empty() && !self.set_login_method(login_method) {
+        self.session_view_only = (login_method == "view-only").then_some(true);
+        if self.session_view_only.is_none() && !login_method.is_empty() && !self.set_login_method(login_method) {
             log::warn!("Failed to initialize login method: {}", login_method);
         }
         let config = self.load_config();
@@ -3361,7 +3363,12 @@ impl LoginConfigHandler {
         } else if name == "allow_swap_key" {
             config.allow_swap_key.v = !config.allow_swap_key.v;
         } else if name == "view-only" {
-            config.view_only.v = !config.view_only.v;
+            let view_only = !self.get_toggle_option("view-only");
+            if self.session_view_only.is_some() {
+                self.session_view_only = Some(view_only);
+            } else {
+                config.view_only.v = view_only;
+            }
             let f = |b: bool| {
                 if b {
                     BoolOption::Yes.into()
@@ -3369,7 +3376,7 @@ impl LoginConfigHandler {
                     BoolOption::No.into()
                 }
             };
-            if config.view_only.v {
+            if view_only {
                 option.disable_keyboard = f(true);
                 option.disable_clipboard = f(true);
                 option.show_remote_cursor = f(true);
@@ -3572,7 +3579,7 @@ impl LoginConfigHandler {
         } else if name == "allow_swap_key" {
             self.config.allow_swap_key.v
         } else if name == "view-only" {
-            self.config.view_only.v
+            self.session_view_only.unwrap_or(self.config.view_only.v)
         } else if name == "show-my-cursor" {
             self.config.show_my_cursor.v
         } else if name == "follow-remote-cursor" {
