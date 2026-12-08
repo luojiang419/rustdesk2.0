@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -229,55 +230,73 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Container(
-      color: theme.scaffoldBackgroundColor,
-      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        _sidebar(theme),
-        VerticalDivider(width: 1, color: theme.dividerColor),
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(28, 20, 28, 28),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              widget.notices,
-              const SizedBox(height: 8),
-              switch (_page) {
-                _Page.assist => _assistPage(theme),
-                _Page.devices => _devicesPage(theme, favoritesOnly: false),
-                _Page.favorites => _devicesPage(theme, favoritesOnly: true),
-              },
-            ]),
+    return LayoutBuilder(builder: (context, window) {
+      final compact = window.maxWidth < _kCompactWindowWidth;
+      return Container(
+        color: theme.scaffoldBackgroundColor,
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          _sidebar(theme, compact: compact),
+          VerticalDivider(width: 1, color: theme.dividerColor),
+          Expanded(
+            child: LayoutBuilder(builder: (context, area) {
+              final pad = area.maxWidth < 560 ? 16.0 : 28.0;
+              // Past this width the cards only spread out; keep them together.
+              final width = math.min(area.maxWidth - pad * 2, _kContentMaxWidth);
+              return SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(pad, 20, pad, 28),
+                child: Center(
+                  child: SizedBox(
+                    width: width,
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      widget.notices,
+                      const SizedBox(height: 8),
+                      switch (_page) {
+                        _Page.assist => _assistPage(theme),
+                        _Page.devices => _devicesPage(theme, favoritesOnly: false),
+                        _Page.favorites => _devicesPage(theme, favoritesOnly: true),
+                      },
+                    ]),
+                  ),
+                ),
+              );
+            }),
           ),
-        ),
-      ]),
-    );
+        ]),
+      );
+    });
   }
 
-  Widget _sidebar(ThemeData theme) {
+  Widget _sidebar(ThemeData theme, {required bool compact}) {
     final online = _model.data.devices
         .where((d) => _stateOf(d.id) != MyDeviceState.offline)
         .toList()
       ..sort((a, b) => (_favs.contains(b.id) ? 1 : 0) - (_favs.contains(a.id) ? 1 : 0));
-    Widget head(String text) => Padding(
-        padding: const EdgeInsets.fromLTRB(12, 14, 12, 6),
-        child: Text(text, style: theme.textTheme.bodySmall));
+    Widget head(String text) => compact
+        ? const Divider(height: 17, indent: 8, endIndent: 8)
+        : Padding(
+            padding: const EdgeInsets.fromLTRB(12, 14, 12, 6),
+            child: Text(text, style: theme.textTheme.bodySmall));
     Widget item(String label, IconData icon, bool active, VoidCallback onTap) =>
-        _NavItem(label: label, icon: icon, active: active, onTap: onTap);
+        _NavItem(label: label, icon: icon, active: active, compact: compact, onTap: onTap);
     return Container(
-      width: 220,
+      width: compact ? 60 : 220,
       color: theme.colorScheme.background,
       padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        head('我的设备'),
-        for (final d in online.take(5))
-          _NavItem(
-              label: _nameOf(d.id),
-              dotColor: _onlineColor(theme),
-              active: false,
-              onTap: () => _connectTo(d.id)),
-        if (online.isEmpty)
-          Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: Text('暂无在线设备', style: theme.textTheme.bodySmall)),
+        // A narrow window keeps only the icons; the online list needs names.
+        if (!compact) ...[
+          head('我的设备'),
+          for (final d in online.take(5))
+            _NavItem(
+                label: _nameOf(d.id),
+                dotColor: _onlineColor(theme),
+                active: false,
+                onTap: () => _connectTo(d.id)),
+          if (online.isEmpty)
+            Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Text('暂无在线设备', style: theme.textTheme.bodySmall)),
+        ],
         item('全部设备', Icons.devices_other_outlined, _page == _Page.devices,
             () => setState(() => _page = _Page.devices)),
         head('远程协助'),
@@ -330,45 +349,54 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
               ])),
           child: Obx(() => Opacity(
                 opacity: stopped.value ? 0.45 : 1,
-                child: Wrap(
-                  spacing: 32,
-                  runSpacing: 16,
-                  crossAxisAlignment: WrapCrossAlignment.end,
-                  children: [
-                    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('本设备 ID', style: theme.textTheme.bodySmall),
-                      const SizedBox(height: 4),
-                      SelectableText(model.serverId.text,
-                          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700, letterSpacing: 1)),
+                child: LayoutBuilder(builder: (context, c) {
+                  final name = _DeviceNameField(
+                      name: widget.deviceName,
+                      onEdit: bind.isDisableSettings() ? null : widget.onEditDeviceName);
+                  final code = RemoteCodeField(
+                      code: model.remoteCode,
+                      onSave: model.saveRemoteCode,
+                      editable: !bind.isDisableSettings());
+                  return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('本设备 ID', style: theme.textTheme.bodySmall),
+                          const SizedBox(height: 4),
+                          SelectableText(model.serverId.text,
+                              style: const TextStyle(
+                                  fontSize: 28, fontWeight: FontWeight.w700, letterSpacing: 1)),
+                        ]),
+                      ),
+                      const SizedBox(width: 12),
+                      OutlinedButton.icon(
+                        style: _secondaryButtonStyle(theme),
+                        icon: const Icon(Icons.copy_rounded, size: 16),
+                        onPressed: () {
+                          final code = model.remoteCode;
+                          Clipboard.setData(ClipboardData(
+                              text: code.isEmpty
+                                  ? '设备 ID：${model.serverId.text}'
+                                  : '设备 ID：${model.serverId.text}\n连接码：$code'));
+                          showToast(translate('Copied'));
+                        },
+                        label: const Text('复制并分享'),
+                      ),
                     ]),
-                    SizedBox(
-                      width: 260,
-                      child: _DeviceNameField(
-                          name: widget.deviceName,
-                          onEdit: bind.isDisableSettings() ? null : widget.onEditDeviceName),
-                    ),
-                    SizedBox(
-                      width: 260,
-                      child: RemoteCodeField(
-                          code: model.remoteCode,
-                          onSave: model.saveRemoteCode,
-                          editable: !bind.isDisableSettings()),
-                    ),
-                    OutlinedButton.icon(
-                      style: _secondaryButtonStyle(theme),
-                      icon: const Icon(Icons.copy_rounded, size: 16),
-                      onPressed: () {
-                        final code = model.remoteCode;
-                        Clipboard.setData(ClipboardData(
-                            text: code.isEmpty
-                                ? '设备 ID：${model.serverId.text}'
-                                : '设备 ID：${model.serverId.text}\n连接码：$code'));
-                        showToast(translate('Copied'));
-                      },
-                      label: const Text('复制并分享'),
-                    ),
-                  ],
-                ),
+                    const SizedBox(height: 20),
+                    if (c.maxWidth >= _kTwoFieldWidth)
+                      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Expanded(child: name),
+                        const SizedBox(width: 16),
+                        Expanded(child: code),
+                      ])
+                    else ...[
+                      name,
+                      const SizedBox(height: 16),
+                      code,
+                    ],
+                  ]);
+                }),
               )),
         );
       }),
@@ -390,17 +418,15 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
       title: '远控伙伴设备',
       subtitle: '输入伙伴设备的 ID，再输入对方的连接码即可连接；局域网内自动直连',
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          SizedBox(
-            width: 240,
-            child: TextField(
-              controller: _peerController,
-              decoration: const InputDecoration(labelText: '伙伴的设备 ID', hintText: '设备 ID 或 IP'),
-              onSubmitted: (_) => go(),
-            ),
-          ),
-          DropdownButton<String>(
-            value: _mode,
+        LayoutBuilder(builder: (context, c) {
+          final id = TextField(
+            controller: _peerController,
+            decoration: const InputDecoration(labelText: '伙伴的设备 ID', hintText: '设备 ID 或 IP'),
+            onSubmitted: (_) => go(),
+          );
+          final mode = DropdownButtonFormField<String>(
+            initialValue: _mode,
+            decoration: const InputDecoration(labelText: '方式'),
             onChanged: (v) => setState(() => _mode = v ?? 'control'),
             items: const [
               DropdownMenuItem(value: 'control', child: Text('远程控制')),
@@ -408,9 +434,24 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
               DropdownMenuItem(value: 'cast', child: Text('投屏到对方')),
               DropdownMenuItem(value: 'tunnel', child: Text('TCP 隧道')),
             ],
-          ),
-          ElevatedButton(style: _primaryButtonStyle(), onPressed: go, child: const Text('连接')),
-        ]),
+          );
+          final connect =
+              ElevatedButton(style: _primaryButtonStyle(), onPressed: go, child: const Text('连接'));
+          if (c.maxWidth >= _kTwoFieldWidth) {
+            return Row(children: [
+              Expanded(child: id),
+              const SizedBox(width: 12),
+              SizedBox(width: 160, child: mode),
+              const SizedBox(width: 12),
+              connect,
+            ]);
+          }
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            id,
+            const SizedBox(height: 12),
+            Row(children: [Expanded(child: mode), const SizedBox(width: 12), connect]),
+          ]);
+        }),
         const Divider(height: 32),
         Row(children: [
           Text('最近连接', style: theme.textTheme.titleSmall),
@@ -861,15 +902,36 @@ class _NavItem extends StatelessWidget {
   final IconData? icon;
   final Color? dotColor;
   final bool active;
+  final bool compact;
   final VoidCallback onTap;
 
   const _NavItem(
-      {required this.label, this.icon, this.dotColor, required this.active, required this.onTap});
+      {required this.label,
+      this.icon,
+      this.dotColor,
+      required this.active,
+      this.compact = false,
+      required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final fg = active ? theme.colorScheme.primary : theme.textTheme.bodyMedium?.color;
+    final background = active ? theme.colorScheme.primary.withValues(alpha: .1) : Colors.transparent;
+    if (compact && icon != null) {
+      return Tooltip(
+        message: label,
+        child: Material(
+          color: background,
+          borderRadius: BorderRadius.circular(8),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: onTap,
+            child: SizedBox(height: 40, child: Icon(icon, size: 20, color: fg)),
+          ),
+        ),
+      );
+    }
     return Material(
       color: active ? theme.colorScheme.primary.withValues(alpha: .1) : Colors.transparent,
       borderRadius: BorderRadius.circular(8),
@@ -1115,6 +1177,13 @@ class _DeviceNameField extends StatelessWidget {
     );
   }
 }
+
+// Below this window width the sidebar keeps only its icons.
+const _kCompactWindowWidth = 760.0;
+// Cards stop growing here: a wider window only adds empty space.
+const _kContentMaxWidth = 960.0;
+// Narrower cards stack their fields instead of putting two on a row.
+const _kTwoFieldWidth = 520.0;
 
 // One size for every action button on the simple layout pages.
 const _kButtonMinSize = Size(88, 40);
