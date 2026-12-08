@@ -437,7 +437,7 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
           );
           final connect =
               ElevatedButton(style: _primaryButtonStyle(), onPressed: go, child: const Text('连接'));
-          if (c.maxWidth >= _kTwoFieldWidth) {
+          if (c.maxWidth >= _kPartnerRowWidth) {
             return Row(children: [
               Expanded(child: id),
               const SizedBox(width: 12),
@@ -1184,6 +1184,8 @@ const _kCompactWindowWidth = 760.0;
 const _kContentMaxWidth = 960.0;
 // Narrower cards stack their fields instead of putting two on a row.
 const _kTwoFieldWidth = 400.0;
+// The partner row keeps about 200 px for the ID next to the mode and button.
+const _kPartnerRowWidth = 480.0;
 
 // One size for every action button on the simple layout pages.
 const _kButtonMinSize = Size(88, 40);
