@@ -654,9 +654,12 @@ class _PeerCardState extends State<_PeerCard>
 
   Widget _actionMore(Peer peer) => Listener(
       onPointerDown: (e) {
-        final x = e.position.dx;
-        final y = e.position.dy;
-        _menuPos = RelativeRect.fromLTRB(x, y, x, y);
+        final overlay = Navigator.of(context)
+            .overlay!
+            .context
+            .findRenderObject() as RenderBox;
+        final point = overlay.globalToLocal(e.position);
+        _menuPos = RelativeRect.fromSize(point & Size.zero, overlay.size);
       },
       child: build_more(context, onTap: () => _showPeerMenu(peer.id)));
 

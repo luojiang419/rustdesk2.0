@@ -10,11 +10,13 @@ class RemoteCodeField extends StatefulWidget {
     required this.code,
     required this.onSave,
     this.editable = true,
+    this.label,
   });
 
   final String code;
   final Future<String> Function(String) onSave;
   final bool editable;
+  final String? label;
 
   @override
   State<RemoteCodeField> createState() => _RemoteCodeFieldState();
@@ -113,7 +115,7 @@ class _RemoteCodeFieldState extends State<RemoteCodeField> {
       onChanged: _scheduleSave,
       onSubmitted: (_) => _save(),
       decoration: InputDecoration(
-        labelText: translate('Remote Code'),
+        labelText: widget.label ?? translate('Remote Code'),
         floatingLabelBehavior: FloatingLabelBehavior.always,
         errorText: _saveFailed ? translate('Failed to save remote code') : null,
       ),

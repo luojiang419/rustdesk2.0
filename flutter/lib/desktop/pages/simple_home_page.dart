@@ -43,7 +43,6 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
   var _page = _Page.assist;
   final _peerController = TextEditingController();
   final _searchController = TextEditingController();
-  String _mode = 'control';
   String _filter = 'all';
   String _groupFilter = '';
   List<String> _favs = [];
@@ -349,54 +348,59 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
               ])),
           child: Obx(() => Opacity(
                 opacity: stopped.value ? 0.45 : 1,
-                child: LayoutBuilder(builder: (context, c) {
-                  final name = _DeviceNameField(
-                      name: widget.deviceName,
-                      onEdit: bind.isDisableSettings() ? null : widget.onEditDeviceName);
-                  final code = RemoteCodeField(
-                      code: model.remoteCode,
-                      onSave: model.saveRemoteCode,
-                      editable: !bind.isDisableSettings());
-                  return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                      Expanded(
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                           Text('本设备 ID', style: theme.textTheme.bodySmall),
                           const SizedBox(height: 4),
-                          SelectableText(model.serverId.text,
-                              style: const TextStyle(
-                                  fontSize: 28, fontWeight: FontWeight.w700, letterSpacing: 1)),
-                        ]),
+                          SelectableText(
+                            model.serverId.text,
+                            maxLines: 1,
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 12),
-                      OutlinedButton.icon(
-                        style: _secondaryButtonStyle(theme),
-                        icon: const Icon(Icons.copy_rounded, size: 16),
-                        onPressed: () {
-                          final code = model.remoteCode;
-                          Clipboard.setData(ClipboardData(
-                              text: code.isEmpty
-                                  ? '设备 ID：${model.serverId.text}'
-                                  : '设备 ID：${model.serverId.text}\n连接码：$code'));
-                          showToast(translate('Copied'));
-                        },
-                        label: const Text('复制并分享'),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _DeviceNameField(
+                        name: widget.deviceName,
+                        onEdit: bind.isDisableSettings() ? null : widget.onEditDeviceName,
                       ),
-                    ]),
-                    const SizedBox(height: 20),
-                    if (c.maxWidth >= _kTwoFieldWidth)
-                      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Expanded(child: name),
-                        const SizedBox(width: 16),
-                        Expanded(child: code),
-                      ])
-                    else ...[
-                      name,
-                      const SizedBox(height: 16),
-                      code,
-                    ],
-                  ]);
-                }),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: RemoteCodeField(
+                        code: model.remoteCode,
+                        onSave: model.saveRemoteCode,
+                        editable: !bind.isDisableSettings(),
+                        label: '连接码',
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    OutlinedButton.icon(
+                      style: _secondaryButtonStyle(theme),
+                      icon: const Icon(Icons.copy_rounded, size: 16),
+                      onPressed: () {
+                        final code = model.remoteCode;
+                        Clipboard.setData(ClipboardData(
+                          text: code.isEmpty
+                              ? '设备 ID：${model.serverId.text}'
+                              : '设备 ID：${model.serverId.text}\n连接码：$code',
+                        ));
+                        showToast(translate('Copied'));
+                      },
+                      label: const Text('复制并分享'),
+                    ),
+                  ],
+                ),
               )),
         );
       }),
@@ -405,53 +409,47 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
 
   Widget _partnerCard(ThemeData theme) {
     final recent = gFFI.recentPeersModel.peers.take(8).toList();
-    void go() {
+    void go({String mode = 'control'}) {
       final id = _peerController.text.replaceAll(' ', '');
       if (id.isEmpty) {
         showToast('请先输入伙伴的设备 ID');
         return;
       }
-      _connectTo(id, mode: _mode);
+      _connectTo(id, mode: mode);
     }
 
     return _Panel(
       title: '远控伙伴设备',
-      subtitle: '输入伙伴设备的 ID，再输入对方的连接码即可连接；局域网内自动直连',
+      subtitle: '输入伙伴设备的 ID，连接时按提示输入对方的连接码',
+      trailing: PopupMenuButton<String>(
+        tooltip: '更多操作',
+        icon: const Icon(Icons.more_horiz, size: 20),
+        onSelected: (mode) => go(mode: mode),
+        itemBuilder: (_) => const [
+          PopupMenuItem(value: 'file', child: Text('文件传输')),
+          PopupMenuItem(value: 'cast', child: Text('投屏到对方')),
+          PopupMenuItem(value: 'tunnel', child: Text('TCP 隧道')),
+        ],
+      ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        LayoutBuilder(builder: (context, c) {
-          final id = TextField(
-            controller: _peerController,
-            decoration: const InputDecoration(labelText: '伙伴的设备 ID', hintText: '设备 ID 或 IP'),
-            onSubmitted: (_) => go(),
-          );
-          final mode = DropdownButtonFormField<String>(
-            initialValue: _mode,
-            decoration: const InputDecoration(labelText: '方式'),
-            onChanged: (v) => setState(() => _mode = v ?? 'control'),
-            items: const [
-              DropdownMenuItem(value: 'control', child: Text('远程控制')),
-              DropdownMenuItem(value: 'file', child: Text('文件传输')),
-              DropdownMenuItem(value: 'cast', child: Text('投屏到对方')),
-              DropdownMenuItem(value: 'tunnel', child: Text('TCP 隧道')),
-            ],
-          );
-          final connect =
-              ElevatedButton(style: _primaryButtonStyle(), onPressed: go, child: const Text('连接'));
-          if (c.maxWidth >= _kPartnerRowWidth) {
-            return Row(children: [
-              Expanded(child: id),
-              const SizedBox(width: 12),
-              SizedBox(width: 160, child: mode),
-              const SizedBox(width: 12),
-              connect,
-            ]);
-          }
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            id,
-            const SizedBox(height: 12),
-            Row(children: [Expanded(child: mode), const SizedBox(width: 12), connect]),
-          ]);
-        }),
+        Row(children: [
+          Expanded(
+            child: TextField(
+              controller: _peerController,
+              decoration: const InputDecoration(
+                labelText: '伙伴的设备 ID',
+                hintText: '设备 ID 或 IP',
+              ),
+              onSubmitted: (_) => go(),
+            ),
+          ),
+          const SizedBox(width: 12),
+          ElevatedButton(
+            style: _primaryButtonStyle(),
+            onPressed: go,
+            child: const Text('连接'),
+          ),
+        ]),
         const Divider(height: 32),
         Row(children: [
           Text('最近连接', style: theme.textTheme.titleSmall),
@@ -632,12 +630,13 @@ class _SimpleHomeViewState extends State<SimpleHomeView> {
               onPressed: () => _connectTo(d.id, mode: 'file'),
               child: const Text('文件')),
           const SizedBox(width: 8),
-          OutlinedButton(
-              style: _secondaryButtonStyle(theme),
-              onPressed: peer?.platform == kPeerPlatformAndroid
-                  ? null
-                  : () => _connectTo(d.id, mode: 'cast'),
-              child: const Text('投屏')),
+          if (state != MyDeviceState.offline &&
+              peer?.platform != kPeerPlatformAndroid)
+            IconButton.outlined(
+              tooltip: '投屏到此设备',
+              icon: const Icon(Icons.cast_rounded, size: 20),
+              onPressed: () => _connectTo(d.id, mode: 'cast'),
+            ),
         ]),
       ]),
     );
@@ -1182,10 +1181,6 @@ class _DeviceNameField extends StatelessWidget {
 const _kCompactWindowWidth = 760.0;
 // Cards stop growing here: a wider window only adds empty space.
 const _kContentMaxWidth = 960.0;
-// Narrower cards stack their fields instead of putting two on a row.
-const _kTwoFieldWidth = 400.0;
-// The partner row keeps about 200 px for the ID next to the mode and button.
-const _kPartnerRowWidth = 480.0;
 
 // One size for every action button on the simple layout pages.
 const _kButtonMinSize = Size(88, 40);

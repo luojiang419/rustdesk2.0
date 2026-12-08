@@ -16,6 +16,7 @@ import 'package:flutter_hbb/desktop/screen/desktop_port_forward_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_remote_screen.dart';
 import 'package:flutter_hbb/desktop/screen/desktop_terminal_screen.dart';
 import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';
+import 'package:flutter_hbb/desktop/widgets/main_window_layout.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -151,11 +152,23 @@ void runMainApp(bool startService) async {
   }
 
   // Set window option.
+  final fixedMainWindow = !bind.isIncomingOnly();
   WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
-      isMainWindow: true, alwaysOnTop: alwaysOnTop);
+      isMainWindow: true,
+      alwaysOnTop: alwaysOnTop,
+      size: fixedMainWindow ? mainWindowDesignSize : null);
   windowManager.waitUntilReadyToShow(windowOptions, () async {
+    if (fixedMainWindow) await fitMainWindowToScreen();
     // Restore the location of the main window before window hide or show.
-    await restoreWindowPosition(WindowType.Main);
+    await restoreWindowPosition(WindowType.Main,
+        fixedMainSize: fixedMainWindow ? mainWindowDesignSize : null);
+    if (fixedMainWindow) {
+      await fitMainWindowToScreen();
+      await windowManager.setResizable(false);
+      await windowManager.setMaximizable(false);
+    } else {
+      setResizable(false);
+    }
     // Check the startup argument, if we successfully handle the argument, we keep the main window hidden.
     final handledByUniLinks = await initUniLinks();
     debugPrint("handled by uni links: $handledByUniLinks");
@@ -169,8 +182,6 @@ void runMainApp(bool startService) async {
     }
     windowManager.setOpacity(1);
     windowManager.setTitle(getWindowName());
-    // Do not use `windowManager.setResizable()` here.
-    setResizable(!bind.isIncomingOnly());
   });
 }
 
@@ -424,7 +435,12 @@ class App extends StatefulWidget {
   State<App> createState() => _AppState();
 }
 
-class _AppState extends State<App> with WidgetsBindingObserver {
+class _AppState extends State<App> with WidgetsBindingObserver, WindowListener {
+  Timer? _fitWindowTimer;
+
+  bool get _fixedMainWindow =>
+      isDesktop && desktopType == DesktopType.main && !bind.isIncomingOnly();
+
   @override
   void initState() {
     super.initState();
@@ -449,11 +465,14 @@ class _AppState extends State<App> with WidgetsBindingObserver {
       }
     };
     WidgetsBinding.instance.addObserver(this);
+    if (_fixedMainWindow) windowManager.addListener(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _updateOrientation());
   }
 
   @override
   void dispose() {
+    _fitWindowTimer?.cancel();
+    if (_fixedMainWindow) windowManager.removeListener(this);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -461,6 +480,17 @@ class _AppState extends State<App> with WidgetsBindingObserver {
   @override
   void didChangeMetrics() {
     _updateOrientation();
+    if (_fixedMainWindow) _scheduleWindowFit();
+  }
+
+  @override
+  void onWindowMoved() => _scheduleWindowFit();
+
+  void _scheduleWindowFit() {
+    _fitWindowTimer?.cancel();
+    _fitWindowTimer = Timer(const Duration(milliseconds: 150), () async {
+      if (!await windowManager.isMinimized()) await fitMainWindowToScreen();
+    });
   }
 
   void _updateOrientation() {
@@ -527,6 +557,24 @@ class _AppState extends State<App> with WidgetsBindingObserver {
                     ),
                   )
               : (context, child) {
+                  if (_fixedMainWindow) {
+                    final navigator = child;
+                    child = ColoredBox(
+                      color: Theme.of(context).scaffoldBackgroundColor,
+                      child: FittedBox(
+                        fit: BoxFit.contain,
+                        child: SizedBox.fromSize(
+                          size: mainWindowDesignSize,
+                          child: MediaQuery(
+                            data: MediaQuery.of(context).copyWith(
+                                size: mainWindowDesignSize,
+                                textScaler: TextScaler.noScaling),
+                            child: navigator ?? const SizedBox.shrink(),
+                          ),
+                        ),
+                      ),
+                    );
+                  }
                   child = _keepScaleBuilder(context, child);
                   child = botToastBuilder(context, child);
                   if ((isDesktop && desktopType == DesktopType.main) ||
