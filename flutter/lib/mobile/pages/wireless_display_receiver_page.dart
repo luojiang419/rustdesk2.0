@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:io';
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/material.dart';
@@ -79,7 +80,8 @@ class _WirelessDisplayReceiverPageState
     _apply(res);
     if (!mounted || res.startsWith('error:')) return;
     _timer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
-      final res = await bind.mainGetCommon(key: 'wireless-display:receiver-poll');
+      final res =
+          await bind.mainGetCommon(key: 'wireless-display:receiver-poll');
       _apply(res);
     });
   }
@@ -159,6 +161,12 @@ class _WirelessDisplayReceiverPageState
                   style: TextStyle(color: theme.colorScheme.error)),
             ),
           const SizedBox(height: 20),
+          if (isAndroid)
+            OutlinedButton.icon(
+              onPressed: _connectUsb,
+              icon: const Icon(Icons.usb),
+              label: const Text('USB 直连'),
+            ),
           OutlinedButton.icon(
             onPressed: _showNetworkConnect,
             icon: const Icon(Icons.link),
@@ -167,13 +175,46 @@ class _WirelessDisplayReceiverPageState
           const SizedBox(height: 12),
           _sectionTitle(theme, '附近的电脑'),
           if (_desktops.isEmpty)
-            _emptyHint(theme,
-                '请确认手机和电脑在同一局域网，或已通过数据线开启 USB 网络共享。')
+            _emptyHint(theme, '请确认手机和电脑在同一局域网，或使用「USB 直连」。')
           else
             ..._desktops.map((d) => _desktopTile(theme, d)),
         ],
       ),
     );
+  }
+
+  Future<void> _connectUsb() async {
+    if (_inSession) return;
+    Socket? cable;
+    try {
+      cable = await Socket.connect(InternetAddress.loopbackIPv4, 21122,
+          timeout: const Duration(seconds: 3));
+      final invitation = await cable
+          .cast<List<int>>()
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .first
+          .timeout(const Duration(seconds: 5));
+      if (invitation.startsWith('error:')) {
+        showToast(invitation.substring(6));
+        return;
+      }
+      // Deliver the invitation to the same local receiver used by LAN discovery.
+      final receiver =
+          await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+      try {
+        receiver.send(
+            base64Decode(invitation), InternetAddress.loopbackIPv4, 21120);
+      } finally {
+        receiver.close();
+      }
+    } on SocketException {
+      showToast('请先在电脑副屏页面点「USB 直连」');
+    } on TimeoutException {
+      showToast('USB 连接超时，请重试');
+    } finally {
+      cable?.destroy();
+    }
   }
 
   Future<void> _showNetworkConnect() async {
@@ -224,14 +265,16 @@ class _WirelessDisplayReceiverPageState
       ),
       child: Row(
         children: [
-          Icon(Icons.cast_connected, size: 36, color: theme.colorScheme.primary),
+          Icon(Icons.cast_connected,
+              size: 36, color: theme.colorScheme.primary),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text('本机可作为副屏',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 4),
                 Text('$_deviceName  ·  $w×$h',
                     style: TextStyle(color: theme.hintColor, fontSize: 12)),
@@ -255,8 +298,8 @@ class _WirelessDisplayReceiverPageState
         SizedBox(
           width: 12,
           height: 12,
-          child:
-              CircularProgressIndicator(strokeWidth: 1.5, color: theme.hintColor),
+          child: CircularProgressIndicator(
+              strokeWidth: 1.5, color: theme.hintColor),
         ),
       ]),
     );

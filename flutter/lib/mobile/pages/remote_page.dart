@@ -501,7 +501,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   }
 
   /// Asks the peer to size its virtual monitor to exactly this canvas, in
-  /// physical pixels, so the picture fills the screen without scaling.
+  /// physical aspect ratio, with a pixel budget for low-latency capture.
   Future<void> _fitWirelessDisplay() async {
     if (!mounted) return;
     await bind.sessionSetViewStyle(
@@ -519,6 +519,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       h = t;
     }
     if (w <= 0 || h <= 0) return;
+    if (w > 1920) {
+      h = (h * 1920 ~/ w) & ~1;
+      w = 1920;
+    }
     bind.sessionChangeResolution(
         sessionId: sessionId,
         display: gFFI.ffiModel.pi.currentDisplay,
@@ -1331,6 +1335,7 @@ class CursorPaint extends StatelessWidget {
       }
     }
     if (preForbiddenCursor.image != null &&
+        !ffiModel.wirelessDisplay &&
         !ffiModel.viewOnly &&
         !ffiModel.keyboard &&
         !ShowRemoteCursorState.find(id).value) {

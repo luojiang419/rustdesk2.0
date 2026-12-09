@@ -2662,7 +2662,7 @@ impl Connection {
         // Phones ask for their exact size after the first frame. A computer that a cast lands
         // on gets a plain 1080p monitor, which it can resize from its own toolbar.
         let cast = self.from_switch;
-        let (width, height) = if cast { (1920, 1080) } else { (2400, 1080) };
+        let (width, height) = (1920, 1080);
         let conn_id = self.inner.id();
         let display = hbb_common::tokio::task::spawn_blocking(move || {
             wd::plug_in(conn_id, width, height, !cast)
@@ -2698,6 +2698,9 @@ impl Connection {
             return Err("Wireless display did not become ready".to_owned());
         }
         self.wireless_display = Some(display);
+        if !cast {
+            self.show_remote_cursor = true;
+        }
         #[cfg(target_os = "macos")]
         if self.keyboard && !crate::platform::macos::is_process_trusted(false) {
             self.keyboard = false;
@@ -2789,13 +2792,21 @@ impl Connection {
         use scrap::codec::{Encoder, EncodingUpdate::*};
         if let Some(o) = self.lr.clone().option.as_ref() {
             if let Some(q) = o.supported_decoding.clone().take() {
-                Encoder::update(Update(self.inner.id(), q));
+                Encoder::update(Update(self.inner.id(), self.display_decoding(q)));
             } else {
                 Encoder::update(NewOnlyVP9(self.inner.id()));
             }
         } else {
             Encoder::update(NewOnlyVP9(self.inner.id()));
         }
+    }
+
+    fn display_decoding(&self, mut decoding: SupportedDecoding) -> SupportedDecoding {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if self.wireless_display.is_some() && !self.from_switch && decoding.ability_vp8 > 0 {
+            decoding.prefer = supported_decoding::PreferCodec::VP8.into();
+        }
+        decoding
     }
 
     fn reset_session_scope_for_login(&mut self) {
@@ -4989,7 +5000,7 @@ impl Connection {
                 .user_custom_fps(self.inner.id(), o.custom_fps as _);
         }
         if let Some(q) = o.supported_decoding.clone().take() {
-            scrap::codec::Encoder::update(scrap::codec::EncodingUpdate::Update(self.inner.id(), q));
+            scrap::codec::Encoder::update(scrap::codec::EncodingUpdate::Update(self.inner.id(), self.display_decoding(q)));
         }
         if let Ok(q) = o.lock_after_session_end.enum_value() {
             if q != BoolOption::NotSet {
@@ -4999,7 +5010,7 @@ impl Connection {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let Ok(q) = o.show_remote_cursor.enum_value() {
             if q != BoolOption::NotSet {
-                self.show_remote_cursor = q == BoolOption::Yes;
+                self.show_remote_cursor = q == BoolOption::Yes || (self.wireless_display.is_some() && !self.from_switch);
                 if let Some(s) = self.server.upgrade() {
                     s.write().unwrap().subscribe(
                         NAME_CURSOR,

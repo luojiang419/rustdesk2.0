@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
@@ -21,6 +22,7 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
   Map<String, dynamic> _state = {};
   String? _error;
   final Set<String> _connecting = {};
+  bool _preparingUsb = false;
 
   bool get _enabled => _state['enabled'] == true;
   String get _unavailable => _state['unavailable'] as String? ?? '';
@@ -114,7 +116,8 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
                           Expanded(child: phones),
                         ],
                       )
-                    : Column(children: [info, const SizedBox(height: 20), phones]);
+                    : Column(
+                        children: [info, const SizedBox(height: 20), phones]);
               })
             else
               _disabledCard(theme),
@@ -144,11 +147,17 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
               const Text('无线副屏',
                   style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
               const SizedBox(height: 4),
-              Text('把手机或平板用作这台电脑的扩展屏，支持局域网、USB 网络共享和跨网络邀请。',
+              Text('把手机或平板用作这台电脑的扩展屏，支持局域网、USB 直连和跨网络邀请。',
                   style: TextStyle(color: theme.hintColor)),
             ],
           ),
         ),
+        if (_enabled && (isWindows || isMacOS))
+          TextButton.icon(
+            onPressed: _preparingUsb ? null : _prepareUsb,
+            icon: const Icon(Icons.usb),
+            label: const Text('USB 直连'),
+          ),
         if (_enabled)
           TextButton.icon(
             onPressed: _showNetworkInvite,
@@ -168,7 +177,8 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
         color: theme.colorScheme.error.withOpacity(0.08),
         borderRadius: BorderRadius.circular(8),
       ),
-      child: Text('出错了：$_error', style: TextStyle(color: theme.colorScheme.error)),
+      child:
+          Text('出错了：$_error', style: TextStyle(color: theme.colorScheme.error)),
     );
   }
 
@@ -187,12 +197,68 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
 
   Widget _disabledCard(ThemeData theme) => _card(
         theme,
-        child: Text(_state.isEmpty ? '正在准备副屏服务…' :
-            '副屏服务暂不可用，请检查后台服务是否运行。'),
+        child: Text(_state.isEmpty ? '正在准备副屏服务…' : '副屏服务暂不可用，请检查后台服务是否运行。'),
       );
 
+  Future<void> _prepareUsb() async {
+    setState(() => _preparingUsb = true);
+    ServerSocket? listener;
+    var controlForwarded = false;
+    final androidSdk = Platform.environment['ANDROID_HOME'] ??
+        Platform.environment['ANDROID_SDK_ROOT'];
+    final adb = androidSdk == null
+        ? 'adb'
+        : '$androidSdk/platform-tools/adb${isWindows ? '.exe' : ''}';
+    Future<ProcessResult> runAdb(List<String> args) =>
+        Process.run(adb, ['-d', 'reverse', ...args]);
+
+    try {
+      final mappings = await runAdb(['--list']);
+      if (mappings.exitCode != 0) {
+        throw StateError('请连接一台 Android 手机并允许 USB 调试');
+      }
+      const displayPort = 'tcp:21121';
+      final hasDisplayMapping = (mappings.stdout as String)
+          .split('\n')
+          .any((line) => line.trim().endsWith('$displayPort $displayPort'));
+      if (!hasDisplayMapping) {
+        final video = await runAdb(['--no-rebind', displayPort, displayPort]);
+        if (video.exitCode != 0) throw StateError('无法建立 USB 副屏通道');
+      }
+
+      listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final control =
+          await runAdb(['--no-rebind', 'tcp:21122', 'tcp:${listener.port}']);
+      if (control.exitCode != 0) throw StateError('USB 邀请通道已被占用');
+      controlForwarded = true;
+      showToast('请在手机副屏页面点「USB 直连」');
+      final phone = await listener.first.timeout(const Duration(seconds: 45));
+      try {
+        final invitation = await bind.mainGetCommon(
+            key: 'wireless-display:desktop-usb-invite');
+        phone.writeln(invitation);
+        await phone.flush();
+      } finally {
+        await phone.close();
+      }
+    } on ProcessException {
+      showToast('找不到 ADB，请安装 Android Platform Tools');
+    } on TimeoutException {
+      showToast('USB 邀请已超时，请重试');
+    } on StateError catch (error) {
+      showToast(error.message);
+    } on SocketException {
+      showToast('USB 邀请通道已断开');
+    } finally {
+      await listener?.close();
+      if (controlForwarded) await runAdb(['--remove', 'tcp:21122']);
+      if (mounted) setState(() => _preparingUsb = false);
+    }
+  }
+
   Future<void> _showNetworkInvite() async {
-    final result = await bind.mainGetCommon(key: 'wireless-display:desktop-id-invite');
+    final result =
+        await bind.mainGetCommon(key: 'wireless-display:desktop-id-invite');
     if (!mounted) return;
     if (result.startsWith('error:')) {
       showToast(result.substring(6));
@@ -209,7 +275,9 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
           '在手机副屏页面选择“按电脑 ID 连接”。凭据 60 秒内有效，仅可使用一次。',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('关闭')),
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('关闭')),
         ],
       ),
     );
@@ -240,7 +308,7 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
           ),
           const SizedBox(height: 8),
           Text(
-            '有线副屏：用数据线连接 Android 手机并开启系统的 USB 网络共享，然后选择标为 USB 的连接。',
+            '有线副屏：连接已授权 USB 调试的 Android 手机，点击「USB 直连」。',
             style: TextStyle(color: theme.hintColor, fontSize: 12, height: 1.5),
           ),
         ],
@@ -280,7 +348,8 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
                     strokeWidth: 1.5, color: theme.hintColor),
               ),
               const SizedBox(width: 6),
-              Text('搜索中', style: TextStyle(color: theme.hintColor, fontSize: 12)),
+              Text('搜索中',
+                  style: TextStyle(color: theme.hintColor, fontSize: 12)),
             ],
           ),
           const SizedBox(height: 12),
@@ -293,8 +362,7 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
                     Icon(Icons.phone_android,
                         size: 40, color: theme.hintColor.withOpacity(0.5)),
                     const SizedBox(height: 10),
-                    Text('暂未发现手机',
-                        style: TextStyle(color: theme.hintColor)),
+                    Text('暂未发现手机', style: TextStyle(color: theme.hintColor)),
                     const SizedBox(height: 4),
                     Text('在手机上打开 RUSTDESK2.0，进入“无线副屏”页面，并连接同一个局域网',
                         textAlign: TextAlign.center,
@@ -333,7 +401,7 @@ class _WirelessDisplayPageState extends State<WirelessDisplayPage>
                 Text('${p['name']}',
                     style: const TextStyle(fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
-                Text('${w}×$h  ·  ${p['usb'] == true ? 'USB' : '局域网'}  ·  ${p['addr']}',
+                Text('${w}×$h  ·   ${p['addr']}',
                     style: TextStyle(color: theme.hintColor, fontSize: 12)),
               ],
             ),

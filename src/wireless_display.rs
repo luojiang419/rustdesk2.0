@@ -112,31 +112,6 @@ fn local_ipv4s() -> Vec<Ipv4Addr> {
     v
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn usb_network_address(peer: IpAddr) -> Option<Ipv4Addr> {
-    #[cfg(windows)]
-    if let IpAddr::V4(peer) = peer {
-        for interface in default_net::get_interfaces() {
-            let description = interface.description.unwrap_or_default().to_ascii_lowercase();
-            if !["rndis", "remote ndis", "usb ethernet"]
-                .iter()
-                .any(|name| description.contains(name))
-            {
-                continue;
-            }
-            for address in interface.ipv4 {
-                let mask = u32::from(address.netmask);
-                if u32::from(address.addr) & mask == u32::from(peer) & mask {
-                    return Some(address.addr);
-                }
-            }
-        }
-    }
-    #[cfg(not(windows))]
-    let _ = peer;
-    None
-}
-
 fn broadcast_targets() -> Vec<SocketAddr> {
     let mut v = vec![SocketAddr::from((Ipv4Addr::BROADCAST, DISCOVERY_PORT))];
     #[cfg(not(target_os = "ios"))]
@@ -330,12 +305,8 @@ pub mod desktop {
     }
 
     fn send_invite(socket: &UdpSocket, addr: SocketAddr) -> ResultType<()> {
-        let mut desktop = current_info();
-        if let Some(address) = usb_network_address(addr.ip()) {
-            desktop.addrs = vec![address.to_string()];
-        }
         let packet = Packet::Invite {
-            desktop,
+            desktop: current_info(),
             token: issue_token(OPTION_TOKENS),
         };
         socket.send_to(&encode(&packet), addr)?;
@@ -347,6 +318,19 @@ pub mod desktop {
         super::desktop_unavailable().is_empty()
             && !hbb_common::config::is_outgoing_only()
             && !hbb_common::config::option2bool("stop-service", &get_option("stop-service"))
+    }
+
+    pub fn issue_usb_invitation() -> ResultType<String> {
+        if !is_enabled() {
+            hbb_common::bail!("副屏服务当前不可用");
+        }
+        let mut desktop = current_info();
+        desktop.addrs = vec![Ipv4Addr::LOCALHOST.to_string()];
+        let packet = Packet::Invite {
+            desktop,
+            token: issue_token(OPTION_TOKENS),
+        };
+        Ok(crate::encode64(encode(&packet)))
     }
 
     pub fn issue_id_invitation() -> ResultType<String> {
@@ -468,14 +452,10 @@ pub mod desktop {
                     "width": seen.info.width,
                     "height": seen.info.height,
                     "addr": seen.addr.ip().to_string(),
-                    "usb": usb_network_address(seen.addr.ip()).is_some(),
                 })
             })
             .collect();
-        phones.sort_by(|a, b| {
-            b["usb"].as_bool().cmp(&a["usb"].as_bool())
-                .then_with(|| a["name"].as_str().cmp(&b["name"].as_str()))
-        });
+        phones.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
         serde_json::json!({
             "enabled": enabled,
             "unavailable": super::desktop_unavailable(),
@@ -955,6 +935,8 @@ pub fn ffi(command: &str) -> String {
     let result: ResultType<String> = match command {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         "desktop-id-invite" => desktop::issue_id_invitation(),
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        "desktop-usb-invite" => desktop::issue_usb_invitation(),
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         "desktop-start" | "desktop-poll" => {
             if desktop::is_enabled() {
